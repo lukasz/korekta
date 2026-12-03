@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Zbudowane wydanie (dist/korekta/<wersja>/) przez protokół wątku, tak jak użyje go przeglądarka: init z manifestu
+// (z kontrolą rozmiaru i SHA-256), sprawdzenie akapitów wobec silnika z src/, podpowiedzi, słownik projektu,
+// odrzucenie uszkodzonego pliku. Wątek działa w tym samym procesie (podstawiony `self` i `fetch`).
+// Użycie: npm run build && node test/dist-check.ts
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { CORPORA, TEST_DATA, nodeEngine, paragraphs } from './node-engine.ts';
+
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const DIST = `dist/korekta/${version}/`;
+const BASE = `https://splot.test/korekta/${version}/`;
+let corrupt: string | null = null;
+let staleOnly: string | null = null;
+let decodedByServer: string | null = null;
+
+const inbox: any[] = [];
+const waiters: Array<(m: any) => void> = [];
+const self_ = {
+  onmessage: null as ((e: { data: any }) => void) | null,
+  postMessage(m: any) { const w = waiters.shift(); if (w) w(m); else inbox.push(m); },
+};
+(globalThis as any).self = self_;
+(globalThis as any).fetch = async (input: URL | string) => {
+  const url = new URL(String(input));
+  if (!url.href.startsWith(BASE)) return new Response('nie ten adres', { status: 404 });
+  const path = url.pathname.slice(new URL(BASE).pathname.length);
+  const bypass = url.searchParams.has('r');
+  // jak CF Pages dla brakującego pliku: strona aplikacji z kodem 200 (staleOnly: tylko z pamięci podręcznej)
+  if (path === corrupt || (path === staleOnly && !bypass)) return new Response('<!doctype html><title>Splot</title>', { status: 200 });
+  // serwer z Content-Encoding: gzip — przeglądarka oddaje treść już rozpakowaną
+  if (path === decodedByServer) return new Response(gunzipSync(readFileSync(DIST + path)));
+  return new Response(readFileSync(DIST + path));
+};
+const next = () => new Promise<any>((res) => { const m = inbox.shift(); if (m) res(m); else waiters.push(res); });
+const send = (m: any) => self_.onmessage!({ data: m });
+
+await import(`../${DIST}engine/worker.js`);
+let bad = false;
+const check = (ok: boolean, what: string) => { console.log(`${ok ? 'OK ' : 'BŁĄD'} ${what}`); if (!ok) bad = true; };
+
+send({ type: 'init', base: BASE });
+const ready = await next();
+check(ready.type === 'ready' && ready.version === version, `start wydania ${version} (pobranie ${ready.ms?.fetch} ms, budowa ${ready.ms?.build} ms)`);
+
+const ref = nodeEngine(false);
+for (const name of CORPORA) {
+  const paras = paragraphs(`${TEST_DATA}${name}.txt`);
+  send({ type: 'check', id: 1, paragraphs: paras });
+  const r = await next();
+  const same = r.type === 'checked' && paras.every((p, i) => JSON.stringify(r.results[i]) === JSON.stringify(ref.checkParagraphShown(p)));
+  check(same, `${name}: ${paras.length} akapitów identycznych z silnikiem z src/`);
+}
+
+send({ type: 'suggest', id: 2, word: 'Wogóle', sentenceStart: true });
+const sg = await next();
+check(sg.type === 'suggested' && sg.id === 2 && JSON.stringify(sg.suggestions) === JSON.stringify(ref.suggestSpelling('Wogóle', true)), `podpowiedzi: ${sg.suggestions?.slice(0, 3).join(', ')}`);
+
+const text = 'Spojrzał na Borowita i Borowtia, a potem na Ksyla.';
+send({ type: 'check', id: 3, paragraphs: [text] });
+const before = (await next()).results[0].filter((h: any) => h.kind === 'spelling').length;
+send({ type: 'userWords', id: 4, entries: [{ word: 'Borowit', like: 'Hipolit' }, { word: 'Ksyl', exact: true }, { word: 'Ksyla', exact: true }, { word: 'Las' }] });
+const uw = await next();
+send({ type: 'check', id: 5, paragraphs: [text] });
+const after = (await next()).results[0].filter((h: any) => h.kind === 'spelling');
+check(uw.type === 'userWordsSet' && before === 3 && after.length === 1 && text.slice(after[0].from, after[0].to) === 'Borowtia',
+  `słownik projektu: podkreśleń pisowni ${before} → ${after.length} (zostaje literówka), formy „Borowit”: ${uw.results?.[0]?.forms}`);
+send({ type: 'suggest', id: 6, word: 'Borowtia', sentenceStart: false });
+const sg2 = await next();
+check(uw.results?.[3]?.word === 'Las' && uw.results?.[3]?.forms === 0, 'znane słowo („Las”) pominięte w słowniku projektu');
+check(sg2.suggestions?.[0] === 'Borowita', `podpowiedź ze słownika projektu: ${sg2.suggestions?.slice(0, 2).join(', ')}`);
+
+// odmiana wymyślonych nazw bez podanego wzorca: dobór po końcówce (build/name-models.json)
+send({ type: 'userWords', id: 7, entries: [{ word: 'Borowit' }, { word: 'Ksylański' }, { word: 'Ksyla' }] });
+const auto = await next();
+const named = 'Spotkała Borowita i Ksylańskiego, potem rozmawiała z Ksylą o Borowicie.';
+send({ type: 'check', id: 8, paragraphs: [named] });
+const namedHits = (await next()).results[0].filter((h: any) => h.kind === 'spelling').map((h: any) => named.slice(h.from, h.to));
+check(namedHits.length === 0, `odmiana nazw bez wzorca: ${auto.results.map((r: any) => `${r.word}~${r.model}`).join(', ')}; podkreślone: ${namedHits.join(', ') || 'nic'}`);
+
+// zła odpowiedź z pamięci podręcznej (adres z wersją, zapamiętany przed wdrożeniem): ponowienie z pominięciem pamięci
+staleOnly = 'data/grammar.gz';
+send({ type: 'init', base: BASE });
+const healed = await next();
+check(healed.type === 'ready', 'zła odpowiedź z pamięci podręcznej: ponowienie pobrania i start');
+staleOnly = 'manifest.json';
+send({ type: 'init', base: BASE });
+check((await next()).type === 'ready', 'to samo dla manifest.json');
+staleOnly = null;
+
+decodedByServer = 'data/polish.dict.gz';
+send({ type: 'init', base: BASE });
+check((await next()).type === 'ready', 'plik rozpakowany już przez przeglądarkę (Content-Encoding: gzip) też przyjęty');
+decodedByServer = null;
+
+// plik zły także bez pamięci podręcznych: start ma się nie udać, bez budowy silnika z takich danych
+corrupt = 'data/grammar.gz';
+send({ type: 'init', base: BASE });
+const failed = await next();
+check(failed.type === 'failed' && failed.stage === 'load', `uszkodzony plik odrzucony: ${failed.message}`);
+
+// Wydanie trafia do przeglądarki użytkownika, więc musi nieść licencje i noty autorów (LGPL §6, BSD, MIT)
+// oraz adres źródeł w manifeście.
+const licenseFiles = ['LICENSE.txt', 'NOTICE.md', 'licenses/Morfologik-BSD.txt', 'licenses/segment-MIT.txt',
+  'licenses/PoliMorf-README.txt', 'licenses/sjp-hunspell-README.txt'];
+const missing = licenseFiles.filter((f) => !existsSync(DIST + f) || statSync(DIST + f).size === 0);
+check(missing.length === 0, `licencje w wydaniu${missing.length ? ` — brak: ${missing.join(', ')}` : ''}`);
+const lgpl = readFileSync(DIST + 'LICENSE.txt', 'utf8');
+check(lgpl.includes('GNU LESSER GENERAL PUBLIC LICENSE') && lgpl.includes('Version 2.1'), 'LICENSE.txt to tekst LGPL 2.1');
+const mf = JSON.parse(readFileSync(DIST + 'manifest.json', 'utf8'));
+check(mf.license === 'LGPL-2.1-or-later' && /^https:\/\//.test(mf.source ?? ''), `manifest: licencja ${mf.license}, źródła ${mf.source}`);
+process.exit(bad ? 1 : 0);

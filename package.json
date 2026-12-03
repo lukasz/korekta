@@ -1,0 +1,25 @@
+{
+  "name": "lingwista",
+  "version": "0.1.0",
+  "description": "Korekta języka polskiego w przeglądarce: reguły, słowniki i pisownia LanguageToola wykonywane lokalnie, bez serwera.",
+  "license": "LGPL-2.1-or-later",
+  "homepage": "https://github.com/lukasz/lingwista",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lukasz/lingwista.git"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "compile": "mkdir -p build && python3 -I tools/compile.py data/lt build && node tools/compile-srx.ts data/lt/resource/segment.srx build/segment-pl.json --unicode-classes && node tools/build-name-models.ts",
+    "build": "npm run compile && node tools/build-dist.ts",
+    "test": "node test/standalone-check.ts && node test/shown-check.ts && node test/dist-check.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,9 @@
+build/
+dist/
+node_modules/
+.DS_Store
+
+# Teksty testowe, których nie publikujemy (np. podręcznik Splota — prawa zastrzeżone).
+# Testy biorą je, jeśli leżą lokalnie (test/node-engine.ts, CORPORA).
+test/data/podrecznik.txt
+test/data/oracle-*-podrecznik.jsonl
