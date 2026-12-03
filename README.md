@@ -10,8 +10,9 @@ Licencja: **LGPL 2.1 lub nowsza** (`LICENSE`); pochodzenie kodu i danych, autorz
 
 - `src/` — silnik (TypeScript bez zależności; w przeglądarce działa po samym usunięciu typów):
   podział na zdania (`sentences.ts`), tokenizer, tager i słownik (`tokenize.ts`, `tagger.ts`, `fsa.ts`),
-  ujednoznacznianie (`disambig.ts`), reguły XML (`engine.ts`, `checker.ts`, `load.ts`, `regex.ts`),
-  komunikaty i synteza form (`messages.ts`, `synth.ts`), pisownia i podpowiedzi (`spell.ts`, `suggest.ts`,
+  ujednoznacznianie (`disambig.ts`), reguły XML (`engine.ts`, `checker.ts`, `load.ts`, `regex.ts`), reguły napisane
+  w LanguageToolu w Javie (`javarules.ts`: spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzone
+  słowa, niesparowane nawiasy i cudzysłowy), komunikaty i synteza form (`messages.ts`, `synth.ts`), pisownia i podpowiedzi (`spell.ts`, `suggest.ts`,
   `spellsuggest.ts`), słownik projektu (`userdict.ts`), odsiew nakładających się podkreśleń (`overlap.ts`),
   całość (`pipeline.ts`: `Engine.checkParagraphShown(akapit)`) i wątek z protokołem dla edytora (`worker.ts`).
 - `data/lt/` — reguły i słowniki LanguageToola 6.9-SNAPSHOT (po reformie pisowni 2026), bez zmian.
@@ -31,29 +32,32 @@ npm run build
 
 Tworzy `dist/korekta/<wersja>/`: `engine/*.js`, `data/*.gz`, `manifest.json` (rozmiar i SHA-256 każdego pliku po
 rozpakowaniu, licencja, adres źródeł), `LICENSE.txt`, `NOTICE.md` i `licenses/`. Ten katalog aplikacja serwuje pod stałym
-adresem z wersją, np. `/korekta/0.1.0/`. Kod silnika w wydaniu nie jest minifikowany ani zaciemniany.
+adresem z wersją, np. `/korekta/0.2.0/`. Kod silnika w wydaniu nie jest minifikowany ani zaciemniany.
 
 ```bash
 npm test
 ```
 
-- `test/standalone-check.ts` — surowe trafienia reguł (z regułami „picky”), komunikaty, podpowiedzi i pisownia
-  wobec LanguageToola, akapit po akapicie (wzorce `test/data/oracle-{match,msg,spell}-*.jsonl`).
+- `test/standalone-check.ts` — surowe trafienia reguł XML (z regułami „picky”) i reguł Javy, komunikaty, podpowiedzi
+  i pisownia wobec LanguageToola, akapit po akapicie (wzorce `test/data/oracle-{match,msg,spell,java}-*.jsonl`).
 - `test/shown-check.ts` — to, co widzi użytkownik: podkreślenia po odsiewie nakładania i pierwsza podpowiedź każdego
   wobec `lt.check` ograniczonego do reguł obsługiwanych przez silnik (`oracle/shown.sh`).
+- `test/fixes-check.ts` — celowe odstępstwa od LanguageToola (opcje silnika, w testach zgodności wyłączone): “…” jako
+  para cudzysłowów (`curlyQuotesPair`).
 - `test/dist-check.ts` — zbudowane wydanie przez protokół wątku: wczytanie z manifestu, sprawdzenie, podpowiedzi,
-  słownik projektu, licencje w wydaniu.
+  słownik projektu (także słowa znane słownikowi w innym znaczeniu), licencje w wydaniu.
 
-Teksty testowe: 61 zdań testowych, proza napisana do testów i przykłady z reguł LanguageToola. Testy biorą też
+Teksty testowe: 61 zdań testowych, proza napisana do testów, tekst wywołujący reguły Javy (`java.txt`: przypadki
+graniczne, nakładania z pisownią i regułami XML, twarde spacje) i przykłady z reguł LanguageToola. Testy biorą też
 teksty, które leżą tylko lokalnie i nie są publikowane (`.gitignore`).
 
-Wzorce powstają w kontenerze z LanguageToolem (`oracle/run.sh`, `oracle/msg.sh`, `oracle/spell.sh`, `oracle/shown.sh`;
-nazwa kontenera w zmiennej `LT_CONTAINER`).
+Wzorce powstają w kontenerze z LanguageToolem (`oracle/run.sh` — także `java` i `javarules`, `oracle/msg.sh`,
+`oracle/spell.sh`, `oracle/shown.sh`; nazwa kontenera w zmiennej `LT_CONTAINER`).
 
 ## Użycie w przeglądarce
 
 ```js
-const base = new URL('/korekta/0.1.0/', location.origin).href;
+const base = new URL('/korekta/0.2.0/', location.origin).href;
 const w = new Worker(base + 'engine/worker.js', { type: 'module' });
 w.postMessage({ type: 'init', base });
 // ← { type: 'ready', version, ms }
@@ -67,8 +71,15 @@ w miejsce dostarczonego.
 
 ## Czego jeszcze nie ma
 
-- Reguł LanguageToola napisanych w Javie poza pisownią (np. niesparowane nawiasy, powtórzone słowa, spacje, myślniki)
-  oraz 13 reguł XML: 2 reguły `<regexp>`, 10 z filtrami w Javie (daty, dekady) i `OPATRZYC_W` (odwołanie do tokenu
-  z `setpos` we frazie). Frazy (`<phrases>`, `<phraseref>`) są obsługiwane od 2026-12-03.
-- Odmiany słów dodanych do słownika projektu, które słownik już zna w innym znaczeniu (np. nazwa „Kwarcyt” przy
-  skale „kwarcyt”): takie wpisy są dziś pomijane.
+- Czterech reguł LanguageToola napisanych w Javie: złożenia (`PL_COMPOUNDS`), proste zamiany (`PL_SIMPLE_REPLACE`),
+  spójność zapisu (`PL_WORD_COHERENCY`), myślniki (`DASH_RULE`).
+- 13 reguł XML: 2 reguły `<regexp>`, 10 z filtrami w Javie (daty, dekady) i `OPATRZYC_W` (odwołanie do tokenu
+  z `setpos` we frazie). Frazy (`<phrases>`, `<phraseref>`) są obsługiwane od wersji 0.2.0.
+
+## Zmiany
+
+- **0.2.0** — frazy w regułach XML (20 reguł przecinkowych więcej, m.in. „poza tym”, przecinek przed „a”, „zamiast”);
+  sześć reguł napisanych w Javie (spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzone słowa,
+  niesparowane nawiasy i cudzysłowy) z opcją `curlyQuotesPair`; słowo dodane do słownika projektu, które słownik zna
+  w innym znaczeniu („Kwarcyt” przy skale „kwarcyt”), dostaje odmianę — do słownika trafiają tylko formy nieznane.
+- **0.1.0** — pierwsze wydanie.

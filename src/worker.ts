@@ -12,7 +12,8 @@
  *   → { type: 'suggest', id, word, sentenceStart }
  *   ← { type: 'suggested', id, suggestions: string[] }
  *   → { type: 'userWords', id, entries: UserWord[] }   słownik projektu/konta — zastępuje poprzedni w całości
- *   ← { type: 'userWordsSet', id, results: { word, model, forms }[] }   (forms 0: słowo już znane, pominięte)
+ *   ← { type: 'userWordsSet', id, results: { word, model, forms }[] }   (forms: ile form doszło; słowo znane pisowni
+ *                                                    dostaje tylko formy nieznane — 0, gdy wszystkie są znane)
  *   ← { type: 'failed', stage: 'check' | 'suggest' | 'userWords', id, message }
  *
  * Dane: manifest.json wydania wymienia pliki (spakowane gzipem) z rozmiarem i sumą SHA-256 treści po rozpakowaniu.
@@ -169,8 +170,11 @@ async function init(base: string): Promise<void> {
 
 function setUserWords(entries: UserWord[]): Array<{ word: string; model: string | null; forms: number }> {
   const e = engine!;
+  // „znane pisowni” liczymy wobec samego słownika — bez poprzedniego słownika projektu
+  e.setUserDictionary(null);
   const ud: UserDictionary = e.createUserDictionary();
   const out: Array<{ word: string; model: string | null; forms: number }> = [];
+  const unknown = (f: string) => e.speller === null || e.speller.isMisspelled(f);
   for (const w of entries) {
     const word = w.word.trim();
     if (word.length === 0) continue;
@@ -179,18 +183,16 @@ function setUserWords(entries: UserWord[]): Array<{ word: string; model: string 
       out.push({ word, model: null, forms: 1 });
       continue;
     }
-    // słowo, które pisownia już przyjmuje (np. „Las” z nazwy „Czarny Las”), zostaje przy odczytaniach ze słownika —
-    // wpis z odmianą przez analogię mógłby je tylko zubożyć i zmylić reguły gramatyczne
-    if (w.like === undefined && !w.exact && e.speller !== null && !e.speller.isMisspelled(word)) {
-      out.push({ word, model: null, forms: 0 });
-      continue;
-    }
+    // Słowo, które pisownia już przyjmuje („Kwarcyt” — imię, a słownik zna skałę „kwarcyt”; „Las” z „Czarny Las”):
+    // odmiana tak, ale do słownika projektu trafiają tylko formy nieznane („Kwarcyta”). Formy znane zostają przy
+    // odczytaniach ze słownika — wpis by je zastąpił, zubożył i zmylił reguły gramatyczne. forms 0 = nic nowego.
+    const known = !w.exact && !unknown(word);
     try {
-      const r = ud.add({ word, like: w.like, exact: w.exact });
+      const r = ud.add({ word, like: w.like, exact: w.exact, keep: known ? unknown : undefined });
       out.push({ word, model: r.model, forms: r.forms });
     } catch {
-      // wzorzec spoza słownika itp. — słowo zostaje przynajmniej w tej formie
-      const r = ud.add({ word, exact: true });
+      // wzorzec spoza słownika itp. — słowo zostaje przynajmniej w tej formie (znane — bez zmian)
+      const r = known ? { forms: 0 } : ud.add({ word, exact: true });
       out.push({ word, model: null, forms: r.forms });
     }
   }

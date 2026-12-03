@@ -24,6 +24,12 @@ export interface UserEntry {
   only?: string;
   /** Tylko forma dokładna, bez prób odmiany. */
   exact?: boolean;
+  /**
+   * Filtr form (także samego słowa): do słownika trafiają tylko formy, dla których zwraca true. Wątek używa go dla
+   * słów, które pisownia już zna w innym znaczeniu („Kwarcyt” — imię, „kwarcyt” — skała): dodaje tylko formy nieznane
+   * („Kwarcyta”), a znane zostają przy odczytaniach ze słownika (wpis zastępuje odczytania, więc zubożyłby je).
+   */
+  keep?: (form: string) => boolean;
 }
 
 /** Wzorce odmiany według końcówki (tools/build-name-models.ts). */
@@ -163,6 +169,7 @@ export class UserDictionary {
         const mSuf = ml.substring(p);
         if (!lowerWord.endsWith(mSuf)) { skipped++; continue; }
         const f = word.substring(0, word.length - mSuf.length) + form.substring(p);
+        if (e.keep !== undefined && !e.keep(f)) { skipped++; continue; }
         const rs = this.forms.get(f);
         const reading: Reading = { lemma: word, pos: tag };
         if (rs) {
@@ -173,8 +180,10 @@ export class UserDictionary {
         this.own(f, word, added);
       }
     }
-    if (!this.forms.has(word)) this.forms.set(word, []);
-    this.own(word, word, added);
+    if (e.keep === undefined || e.keep(word)) {
+      if (!this.forms.has(word)) this.forms.set(word, []);
+      this.own(word, word, added);
+    }
     this.byEntry.set(word, added);
     return { word, model, auto, forms: added.length, skipped, ms: performance.now() - t0 };
   }

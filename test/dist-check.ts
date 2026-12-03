@@ -68,8 +68,26 @@ check(uw.type === 'userWordsSet' && before === 3 && after.length === 1 && text.s
   `słownik projektu: podkreśleń pisowni ${before} → ${after.length} (zostaje literówka), formy „Borowit”: ${uw.results?.[0]?.forms}`);
 send({ type: 'suggest', id: 6, word: 'Borowtia', sentenceStart: false });
 const sg2 = await next();
-check(uw.results?.[3]?.word === 'Las' && uw.results?.[3]?.forms === 0, 'znane słowo („Las”) pominięte w słowniku projektu');
+check(uw.results?.[3]?.word === 'Las', `znane słowo („Las”): dodane tylko formy nieznane pisowni (${uw.results?.[3]?.forms})`);
 check(sg2.suggestions?.[0] === 'Borowita', `podpowiedź ze słownika projektu: ${sg2.suggestions?.slice(0, 2).join(', ')}`);
+
+// Słowo znane pisowni w innym znaczeniu: imię „Kwarcyt” (słownik zna skałę „kwarcyt”, „kwarcytu”). Dostaje odmianę,
+// ale tylko formy nieznane trafiają do słownika projektu — znane zostają przy odczytaniach ze słownika, więc
+// podkreślenia reguł gramatycznych się nie zmieniają.
+const kw = 'Spotkała Kwarcyta przy kwarcycie, a potem Kwarcytowi dała kwarcyt. Szli przez las i w lesie zabłądzili.';
+send({ type: 'userWords', id: 30, entries: [] });
+await next();
+send({ type: 'check', id: 31, paragraphs: [kw] });
+const kwBefore = (await next()).results[0];
+send({ type: 'userWords', id: 32, entries: [{ word: 'Kwarcyt' }, { word: 'Las' }] });
+const kwSet = await next();
+send({ type: 'check', id: 33, paragraphs: [kw] });
+const kwAfter = (await next()).results[0];
+const spellW = (hs: any[]) => hs.filter((h) => h.kind === 'spelling').map((h) => kw.slice(h.from, h.to));
+const grammarK = (hs: any[]) => JSON.stringify(hs.filter((h) => h.kind === 'grammar').map((h) => `${h.id}@${h.from}`));
+check(spellW(kwBefore).includes('Kwarcyta') && spellW(kwAfter).length === 0 && kwSet.results?.[0]?.forms > 0,
+  `znane słowo w innym znaczeniu („Kwarcyt”): pisownia ${spellW(kwBefore).join(', ') || 'nic'} → ${spellW(kwAfter).join(', ') || 'nic'}, nowe formy: ${kwSet.results?.[0]?.forms}`);
+check(grammarK(kwBefore) === grammarK(kwAfter), `…a reguły gramatyczne bez zmian (${grammarK(kwAfter)})`);
 
 // odmiana wymyślonych nazw bez podanego wzorca: dobór po końcówce (build/name-models.json)
 send({ type: 'userWords', id: 7, entries: [{ word: 'Borowit' }, { word: 'Ksylański' }, { word: 'Ksyla' }] });
