@@ -89,6 +89,20 @@ check(spellW(kwBefore).includes('Kwarcyta') && spellW(kwAfter).length === 0 && k
   `znane słowo w innym znaczeniu („Kwarcyt”): pisownia ${spellW(kwBefore).join(', ') || 'nic'} → ${spellW(kwAfter).join(', ') || 'nic'}, nowe formy: ${kwSet.results?.[0]?.forms}`);
 check(grammarK(kwBefore) === grammarK(kwAfter), `…a reguły gramatyczne bez zmian (${grammarK(kwAfter)})`);
 
+// tryWord: czy sam wpis sprawi, że pisownia przyjmie daną formę — bez zmiany słownika projektu silnika
+const tries: [object, string][] = [[{ word: 'Kwarcyt' }, 'Kwarcyta'], [{ word: 'Borowit', exact: true }, 'Borowita'],
+  [{ word: 'Borowit' }, 'Borowita'], [{ word: 'kwarcyt' }, 'kwarcyta']];
+const tried: boolean[] = [];
+for (const [entry, form] of tries) {
+  send({ type: 'tryWord', id: 40, entry, form });
+  tried.push((await next()).accepted);
+}
+send({ type: 'check', id: 41, paragraphs: [kw] });
+const kwAgain = (await next()).results[0];
+check(tried[0] === true && tried[1] === false && tried[2] === true && JSON.stringify(kwAgain) === JSON.stringify(kwAfter),
+  `próba wpisu: Kwarcyt→Kwarcyta ${tried[0]}, Borowit (dokładnie)→Borowita ${tried[1]}, Borowit→Borowita ${tried[2]}, ` +
+  `kwarcyt→kwarcyta ${tried[3]}; słownik projektu bez zmian`);
+
 // odmiana wymyślonych nazw bez podanego wzorca: dobór po końcówce (build/name-models.json)
 send({ type: 'userWords', id: 7, entries: [{ word: 'Borowit' }, { word: 'Ksylański' }, { word: 'Ksyla' }] });
 const auto = await next();

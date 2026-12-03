@@ -14,7 +14,9 @@
  *   → { type: 'userWords', id, entries: UserWord[] }   słownik projektu/konta — zastępuje poprzedni w całości
  *   ← { type: 'userWordsSet', id, results: { word, model, forms }[] }   (forms: ile form doszło; słowo znane pisowni
  *                                                    dostaje tylko formy nieznane — 0, gdy wszystkie są znane)
- *   ← { type: 'failed', stage: 'check' | 'suggest' | 'userWords', id, message }
+ *   → { type: 'tryWord', id, entry: UserWord, form }   czy sam ten wpis sprawi, że pisownia przyjmie `form`
+ *   ← { type: 'triedWord', id, accepted: boolean }      (słownik projektu silnika się nie zmienia)
+ *   ← { type: 'failed', stage: 'check' | 'suggest' | 'userWords' | 'tryWord', id, message }
  *
  * Dane: manifest.json wydania wymienia pliki (spakowane gzipem) z rozmiarem i sumą SHA-256 treści po rozpakowaniu.
  * Plik, który się nie zgadza (np. serwer podał stronę aplikacji zamiast danych), przerywa start — silnik nie
@@ -168,37 +170,57 @@ async function init(base: string): Promise<void> {
   post({ type: 'ready', version: manifest.version, ms: { fetch: Math.round(t1 - t0), build: Math.round(performance.now() - t1) } });
 }
 
+/**
+ * Dodaje wpis do słownika. „Znane pisowni” = SpellChecker.isMisspelled, który patrzy tylko na słowniki modułu
+ * (słownik projektu działa dopiero w SpellChecker.check przez `accept`), więc wynik nie zależy od poprzedniego wpisu.
+ */
+function addEntry(ud: UserDictionary, w: UserWord): { word: string; model: string | null; forms: number } | null {
+  const e = engine!;
+  const unknown = (f: string) => e.speller === null || e.speller.isMisspelled(f);
+  const word = w.word.trim();
+  if (word.length === 0) return null;
+  if (/\s/.test(word)) {
+    ud.addPhrase(word);
+    return { word, model: null, forms: 1 };
+  }
+  // Słowo, które pisownia już przyjmuje („Kwarcyt” — imię, a słownik zna skałę „kwarcyt”; „Las” z „Czarny Las”):
+  // odmiana tak, ale do słownika projektu trafiają tylko formy nieznane („Kwarcyta”). Formy znane zostają przy
+  // odczytaniach ze słownika — wpis by je zastąpił, zubożył i zmylił reguły gramatyczne. forms 0 = nic nowego.
+  const known = !w.exact && !unknown(word);
+  try {
+    const r = ud.add({ word, like: w.like, exact: w.exact, keep: known ? unknown : undefined });
+    return { word, model: r.model, forms: r.forms };
+  } catch {
+    // wzorzec spoza słownika itp. — słowo zostaje przynajmniej w tej formie (znane — bez zmian)
+    const r = known ? { forms: 0 } : ud.add({ word, exact: true });
+    return { word, model: null, forms: r.forms };
+  }
+}
+
 function setUserWords(entries: UserWord[]): Array<{ word: string; model: string | null; forms: number }> {
   const e = engine!;
-  // „znane pisowni” liczymy wobec samego słownika — bez poprzedniego słownika projektu
-  e.setUserDictionary(null);
   const ud: UserDictionary = e.createUserDictionary();
   const out: Array<{ word: string; model: string | null; forms: number }> = [];
-  const unknown = (f: string) => e.speller === null || e.speller.isMisspelled(f);
   for (const w of entries) {
-    const word = w.word.trim();
-    if (word.length === 0) continue;
-    if (/\s/.test(word)) {
-      ud.addPhrase(word);
-      out.push({ word, model: null, forms: 1 });
-      continue;
-    }
-    // Słowo, które pisownia już przyjmuje („Kwarcyt” — imię, a słownik zna skałę „kwarcyt”; „Las” z „Czarny Las”):
-    // odmiana tak, ale do słownika projektu trafiają tylko formy nieznane („Kwarcyta”). Formy znane zostają przy
-    // odczytaniach ze słownika — wpis by je zastąpił, zubożył i zmylił reguły gramatyczne. forms 0 = nic nowego.
-    const known = !w.exact && !unknown(word);
-    try {
-      const r = ud.add({ word, like: w.like, exact: w.exact, keep: known ? unknown : undefined });
-      out.push({ word, model: r.model, forms: r.forms });
-    } catch {
-      // wzorzec spoza słownika itp. — słowo zostaje przynajmniej w tej formie (znane — bez zmian)
-      const r = known ? { forms: 0 } : ud.add({ word, exact: true });
-      out.push({ word, model: null, forms: r.forms });
-    }
+    const r = addEntry(ud, w);
+    if (r !== null) out.push(r);
   }
   e.setUserDictionary(entries.length > 0 ? ud : null);
   cache.clear();
   return out;
+}
+
+/**
+ * Czy sam ten wpis sprawi, że pisownia przyjmie formę `form`? Np. „Kwarcyt” → „Kwarcyta”: tak (odmiana jak imię),
+ * „kwarcyt” → „kwarcyta”: nie (odmiana jak „deficyt”). Wpis trafia do osobnego, tymczasowego słownika — słownik
+ * projektu silnika się nie zmienia.
+ */
+function tryWord(entry: UserWord, form: string): boolean {
+  const e = engine!;
+  if (e.speller === null) return false;
+  const ud = e.createUserDictionary();
+  addEntry(ud, entry);
+  return ud.accepts(form) || !e.speller.isMisspelled(form);
 }
 
 scope.onmessage = ({ data: m }) => {
@@ -225,6 +247,8 @@ scope.onmessage = ({ data: m }) => {
       post({ type: 'suggested', id: m.id, suggestions: engine.suggestSpelling(String(m.word), !!m.sentenceStart) });
     } else if (m.type === 'userWords') {
       post({ type: 'userWordsSet', id: m.id, results: setUserWords(m.entries as UserWord[]) });
+    } else if (m.type === 'tryWord') {
+      post({ type: 'triedWord', id: m.id, accepted: tryWord(m.entry as UserWord, String(m.form)) });
     }
   } catch (e) {
     // bez treści akapitu — sam rodzaj i komunikat błędu
