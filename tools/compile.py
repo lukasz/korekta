@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-02; źródła i licencje: nagłówek poniżej i NOTICE.md.
+# Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-03; źródła i licencje: nagłówek poniżej i NOTICE.md.
 """Kompiluje grammar.xml i disambiguation.xml LanguageToola (6.8, polski) do JSON dla silnika.
 
 Odwzorowuje semantykę ładowania reguł z XMLRuleHandler / PatternRuleHandler /

@@ -49,15 +49,29 @@ public class Oracle {
       out.flush();
       return;
     }
+    if (mode.equals("javarules")) {
+      // reguły napisane w Javie (wszystko poza regułami XML): id, klasa, czy domyślnie wyłączona, kategoria, priorytet,
+      // czy działa na całym tekście (TextLevelRule) — po to, by wiedzieć, co LT naprawdę włącza dla polskiego
+      for (Rule r : lt.getAllRules()) {
+        if (r instanceof AbstractPatternRule) continue;
+        out.println("{\"id\":" + q(r.getId()) + ",\"cls\":" + q(r.getClass().getName()) + ",\"off\":" + r.isDefaultOff()
+          + ",\"cat\":" + q(r.getCategory() == null ? null : r.getCategory().getId().toString())
+          + ",\"prio\":" + pl.getRulePriority(r) + ",\"text\":" + (r instanceof TextLevelRule) + "}");
+      }
+      out.flush();
+      return;
+    }
     if (mode.equals("shown")) {
       // to, co LT pokazuje (lt.check: filtry tej samej reguły i nakładania), ograniczone do reguł, które ma silnik:
       // reguły XML bez nieobsługiwanych (plik a[1]: wiersze "ID\tSUBID") i pisownia; pozostałe reguły Javy wyłączone
       Set<String> unsupported = new HashSet<>(java.nio.file.Files.readAllLines(java.nio.file.Paths.get(a[1]), StandardCharsets.UTF_8));
+      // a[2] (opcjonalnie): reguły Javy przeniesione do silnika (src/javarules.ts, JAVA_RULE_IDS) — zostają włączone
+      Set<String> javaRules = a.length > 2 ? new HashSet<>(java.nio.file.Files.readAllLines(java.nio.file.Paths.get(a[2]), StandardCharsets.UTF_8)) : new HashSet<>();
       for (Rule r : lt.getAllRules()) {
         if (r instanceof AbstractPatternRule) {
           AbstractPatternRule p = (AbstractPatternRule) r;
           if (unsupported.contains(p.getId() + "\t" + p.getSubId())) lt.disableRule(p.getFullId());
-        } else if (!r.getId().equals("MORFOLOGIK_RULE_PL_PL")) {
+        } else if (!r.getId().equals("MORFOLOGIK_RULE_PL_PL") && !javaRules.contains(r.getId())) {
           lt.disableRule(r.getId());
         }
       }
@@ -143,6 +157,33 @@ public class Oracle {
             }
           }
           off += s.getText().length();
+        }
+        b.append(']');
+      } else if (mode.equals("java")) {
+        // surowe trafienia domyślnie włączonych reguł Javy poza pisownią (bez filtrów nakładania), z komunikatem
+        // i podpowiedziami; reguły zdaniowe dostają przesunięcie zdania, reguły tekstu (TextLevelRule) liczą je same
+        List<AnalyzedSentence> sents = lt.analyzeText(line);
+        b.append('['); boolean first = true;
+        for (Rule r : lt.getAllRules()) {
+          if (r instanceof AbstractPatternRule || r.isDefaultOff() || r.getId().equals("MORFOLOGIK_RULE_PL_PL")) continue;
+          List<RuleMatch> ms = new ArrayList<>();
+          if (r instanceof TextLevelRule) {
+            ms.addAll(Arrays.asList(((TextLevelRule) r).match(sents)));
+          } else {
+            int off = 0;
+            for (AnalyzedSentence s : sents) {
+              for (RuleMatch m : r.match(s)) { m.setOffsetPosition(m.getFromPos() + off, m.getToPos() + off); ms.add(m); }
+              off += s.getText().length();
+            }
+          }
+          for (RuleMatch m : ms) {
+            if (!first) b.append(','); first = false;
+            b.append("{\"id\":").append(q(r.getId())).append(",\"from\":").append(m.getFromPos()).append(",\"to\":").append(m.getToPos())
+             .append(",\"msg\":").append(q(m.getMessage())).append(",\"short\":").append(q(m.getShortMessage())).append(",\"rep\":[");
+            List<String> rep = m.getSuggestedReplacements();
+            for (int i = 0; i < rep.size() && i < 5; i++) { if (i > 0) b.append(','); b.append(q(rep.get(i))); }
+            b.append("]}");
+          }
         }
         b.append(']');
       } else if (mode.equals("spell")) {

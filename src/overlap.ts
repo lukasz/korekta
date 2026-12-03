@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-02; źródła i licencje: nagłówek poniżej i NOTICE.md.
+// Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-03; źródła i licencje: nagłówek poniżej i NOTICE.md.
 /**
  * Odsiew trafień przed pokazaniem — to, co LT robi z surowymi trafieniami akapitu, zanim zwróci je użytkownikowi.
  *
@@ -127,10 +127,12 @@ export function cleanOverlappingFilter<T extends ShownInput>(hits: T[], opts: Ov
 
 /**
  * Cały odsiew akapitu. `bySentence` — trafienia pogrupowane zdaniami, w każdym zdaniu w kolejności, w jakiej LT je
- * zbiera: najpierw pisownia (reguła Javy), potem reguły XML w kolejności z grammar.xml.
+ * zbiera: najpierw reguły Javy (przecinki i spacje, powtórzenia, pisownia), potem reguły XML w kolejności z grammar.xml.
+ * `textLevel` — trafienia reguł całego tekstu (TextLevelRule); TextCheckCallable dokłada je PRZED trafieniami zdań
+ * i bez filtra tej samej reguły na poziomie zdania (zmiana 2026-12-03).
  */
-export function filterShown<T extends ShownInput>(bySentence: T[][], opts: OverlapOptions<T>): T[] {
-  const all: T[] = [];
+export function filterShown<T extends ShownInput>(bySentence: T[][], opts: OverlapOptions<T>, textLevel: T[] = []): T[] {
+  const all: T[] = [...textLevel];
   for (const s of bySentence) all.push(...sameRuleGroupFilter(s));
   return cleanOverlappingFilter(sameRuleGroupFilter(all), opts);
 }

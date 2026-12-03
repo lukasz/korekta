@@ -43,7 +43,8 @@ send({ type: 'init', base: BASE });
 const ready = await next();
 check(ready.type === 'ready' && ready.version === version, `start wydania ${version} (pobranie ${ready.ms?.fetch} ms, budowa ${ready.ms?.build} ms)`);
 
-const ref = nodeEngine(false);
+// wątek ma poprawkę Splota w regule nawiasów (“…” jako para) — silnik wzorcowy z src/ też
+const ref = nodeEngine(false, true);
 for (const name of CORPORA) {
   const paras = paragraphs(`${TEST_DATA}${name}.txt`);
   send({ type: 'check', id: 1, paragraphs: paras });

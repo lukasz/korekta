@@ -36,7 +36,7 @@ const DATA: Record<string, string> = {
   'pl_PL.dict': R + 'hunspell/pl_PL.dict', 'pl_PL.info': R + 'hunspell/pl_PL.info', spelling: R + 'hunspell/spelling.txt',
   ignore: R + 'hunspell/ignore.txt', prohibit: R + 'hunspell/prohibit.txt',
   grammar: 'build/grammar.json', disambiguation: 'build/disambiguation.json', segment: 'build/segment-pl.json',
-  nameModels: 'build/name-models.json',
+  nameModels: 'build/name-models.json', javaMessages: 'build/java-messages.json',
 };
 const files: Record<string, { path: string; bytes: number; sha256: string }> = {};
 let raw = 0, packed = 0;

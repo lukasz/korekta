@@ -153,6 +153,9 @@ async function init(base: string): Promise<void> {
       synth: { dict: files['polish_synth.dict'], info: text('polish_synth.info'), tags: text('polish_tags') },
       segment: json('segment'),
       nameModels: json('nameModels'),
+      // reguły Javy (spacje, przecinki, wielka litera, powtórzenia, nawiasy); w edytorze “…” to para cudzysłowów
+      javaMessages: json('javaMessages'),
+      curlyQuotesPair: true,
     });
     // pierwsze sprawdzenie rozgrzewa kod (inaczej pierwszy akapit użytkownika trwa kilka razy dłużej)
     engine.checkParagraphShown('Pierwsze zdanie, które rozgrzewa silnik.');

@@ -4,8 +4,11 @@
  * Bez API Node — dane (słownik, reguły) wchodzą jako bajty/obiekty, więc moduł nadaje się do Web Workera.
  * Podział akapitu na zdania: `checkParagraph` (reguły SRX z `EngineData.segment`, src/sentences.ts); metody
  * check, checkDetailed, checkSpelling i analyze przyjmują też gotowe zdania.
+ * Zmiana 2026-12-03: reguły Javy (src/javarules.ts) w `checkParagraph` i `checkParagraphShown`.
  */
 import { Checker } from './checker.ts';
+import { checkJavaRules } from './javarules.ts';
+import type { FullToken, JavaHit, JavaMessages, JavaSentence } from './javarules.ts';
 import type { DetailedHit, Hit } from './checker.ts';
 import { MessageRenderer } from './messages.ts';
 import { PolishSynthesizer } from './synth.ts';
@@ -50,6 +53,13 @@ export interface EngineData {
   segment?: unknown;
   /** Wzorce odmiany według końcówki (build/name-models.json) — dla słownika projektu. */
   nameModels?: NameModels;
+  /** Komunikaty reguł Javy (build/java-messages.json); bez nich reguły Javy (poza pisownią) są wyłączone. */
+  javaMessages?: JavaMessages;
+  /**
+   * Poza LT: “…” jako para cudzysłowów w regule nawiasów (LT zgłasza zamykające ”). Domyślnie wyłączone — testy
+   * zgodności z LT; aplikacja włącza.
+   */
+  curlyQuotesPair?: boolean;
 }
 
 /** Trafienie pisowni w akapicie: słowo (bez znaków ukrytych) i znacznik wielkiej litery dla podpowiedzi. */
@@ -65,6 +75,8 @@ export interface ParagraphResult {
   grammar: (Hit | DetailedHit)[];
   /** Pisownia (gdy silnik ma dane pisowni). */
   spelling: SpellingHit[];
+  /** Reguły Javy poza pisownią (gdy silnik ma `javaMessages`) — surowe trafienia, w kolejności zbierania w LT. */
+  java: JavaHit[];
 }
 
 /** Podkreślenie do pokazania: trafienie po odsiewie nakładania (`checkParagraphShown`). */
@@ -105,6 +117,8 @@ export class Engine {
   private userDict: UserDictionary | null = null;
   /** Kategoria i „picky” reguły po kluczu id#sub (do odsiewu nakładania). */
   private readonly ruleMeta = new Map<string, { category: string; picky: boolean }>();
+  private readonly javaMessages: JavaMessages | null;
+  private readonly curlyQuotesPair: boolean;
   readonly timing = { tag: 0, disambiguate: 0, rules: 0, spell: 0 };
 
   constructor(d: EngineData) {
@@ -125,6 +139,8 @@ export class Engine {
     this.synthDictionary = d.synth ? Dictionary.load(d.synth.dict, d.synth.info) : null;
     this.synthTags = d.synth?.tags ?? '';
     this.nameModels = d.nameModels ?? { models: {} };
+    this.javaMessages = d.javaMessages ?? null;
+    this.curlyQuotesPair = !!d.curlyQuotesPair;
     if (this.synthDictionary !== null) {
       this.checker.messages = new MessageRenderer({ synth: new PolishSynthesizer(this.synthDictionary, this.synthTags), tagger: this.tagger });
     }
@@ -149,6 +165,11 @@ export class Engine {
   }
 
   analyze(sentence: string, lastInParagraph: boolean): SToken[] {
+    return this.analyzeFull(sentence, lastInParagraph).tokens;
+  }
+
+  /** Analiza zdania: tokeny bez białych znaków i pełne zdanie z białymi znakami (dla reguł Javy). */
+  analyzeFull(sentence: string, lastInParagraph: boolean): { full: FullToken[]; tokens: SToken[] } {
     const t0 = performance.now();
     // znaki ignorowane (miękki dywiz) usuwane przed tagowaniem; pozycje i tekst tokenu zostają oryginalne
     const toks = tokenize(sentence);
@@ -162,15 +183,16 @@ export class Engine {
     const raw = this.tagger.tag(toks).map((t, i) =>
       orig[i] === undefined ? { text: t.text, readings: t.readings } : { text: orig[i]!, clean: t.text, readings: t.readings });
     const t1 = performance.now();
-    const out = this.disambiguator.analyze(raw, lastInParagraph);
-    // frazy ze słownika projektu: reguły (i pisownia) nie dotykają ich tokenów
+    const res = this.disambiguator.analyzeFull(raw, lastInParagraph);
+    const out = res.tokens;
+    // frazy ze słownika projektu: reguły (i pisownia) nie dotykają ich tokenów (te same obiekty są w `full`)
     if (this.userDict !== null && this.userDict.phrases.size > 0) {
       const idx = matchPhrases(out, this.userDict.phrases);
       if (idx !== null) for (const i of idx) { out[i].immunized = true; out[i].ignoredBySpeller = true; }
     }
     this.timing.tag += t1 - t0;
     this.timing.disambiguate += performance.now() - t1;
-    return out;
+    return res;
   }
 
   /** Sprawdza akapit podany jako lista zdań; pozycje trafień liczone od początku akapitu. */
@@ -247,10 +269,12 @@ export class Engine {
     const sentences = this.splitSentences(paragraph);
     const grammar: (Hit | DetailedHit)[] = [];
     const spelling: SpellingHit[] = [];
+    const analyzed: JavaSentence[] = [];
     const detailed = this.checker.messages !== null;
     let off = 0;
     sentences.forEach((s, i) => {
-      const toks = this.analyze(s, i === sentences.length - 1);
+      const { full, tokens: toks } = this.analyzeFull(s, i === sentences.length - 1);
+      analyzed.push({ text: s, full, tokens: toks });
       const t0 = performance.now();
       const hs = detailed ? this.checker.checkDetailed(toks, s) : this.checker.check(toks);
       for (const h of hs) grammar.push({ ...h, from: h.from + off, to: h.to + off });
@@ -266,7 +290,10 @@ export class Engine {
       this.timing.spell += performance.now() - t1;
       off += s.length;
     });
-    return { sentences, grammar, spelling };
+    const t2 = performance.now();
+    const java = this.javaMessages !== null ? checkJavaRules(analyzed, this.javaMessages, { curlyQuotesPair: this.curlyQuotesPair }) : [];
+    this.timing.rules += performance.now() - t2;
+    return { sentences, grammar, spelling, java };
   }
 
   /**
@@ -284,7 +311,13 @@ export class Engine {
       return i;
     };
     const bySentence: ShownHit[][] = starts.map(() => []);
-    // w zdaniu LT zbiera najpierw trafienia reguł Javy (pisownia), potem reguł XML
+    const javaShown = (h: JavaHit): ShownHit =>
+      ({ kind: 'grammar', id: h.id, sub: '', from: h.from, to: h.to, category: h.category, message: h.message,
+        shortMessage: h.shortMessage, suggestions: h.suggestions });
+    // LT (TextCheckCallable): najpierw trafienia reguł tekstu, potem zdanie po zdaniu reguły w kolejności z
+    // getRelevantRules — reguły Javy (przecinki, powtórzenia, pisownia), na końcu reguły XML
+    const textLevel = r.java.filter((h) => h.textLevel).map(javaShown);
+    for (const h of r.java) if (!h.textLevel) bySentence[h.sentence].push(javaShown(h));
     for (const h of r.spelling) {
       const hit: ShownHit = { kind: 'spelling', id: h.id, sub: '', from: h.from, to: h.to, category: SPELLING_CATEGORY,
         message: '', shortMessage: '', suggestions: [], word: h.word };
@@ -298,14 +331,15 @@ export class Engine {
         category: meta?.category ?? '', message: d.message ?? '', shortMessage: d.shortMessage ?? '', suggestions: d.suggestions ?? [] });
     }
     const spellFirst = new Map<ShownHit, string | undefined>();
-    return filterShown(bySentence.map((hs) => hs.map((h) => Object.assign(h, { picky: this.ruleMeta.get(h.id + '#' + h.sub)?.picky ?? false }))), {
+    const withPicky = (h: ShownHit) => Object.assign(h, { picky: this.ruleMeta.get(h.id + '#' + h.sub)?.picky ?? false });
+    return filterShown(bySentence.map((hs) => hs.map(withPicky)), {
       text: paragraph,
       firstSuggestion: (h) => {
         if (h.kind === 'grammar') return h.suggestions[0];
         if (!spellFirst.has(h)) spellFirst.set(h, this.suggestSpelling(h.word ?? '', h.sentenceStart ?? false)[0]);
         return spellFirst.get(h);
       },
-    }).map(({ picky: _picky, ...h }) => h);
+    }, textLevel.map(withPicky)).map(({ picky: _picky, ...h }) => h);
   }
 
   /** Nowy, pusty słownik projektu/konta korzystający ze słownika syntezy silnika (wymaga `synth`). */

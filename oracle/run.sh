@@ -1,5 +1,5 @@
 #!/bin/sh
-# Użycie: oracle/run.sh <rules|split|raw|rawsent|ana|match|ex|spell> < wejście.txt > wyjście.jsonl
+# Użycie: oracle/run.sh <rules|javarules|split|raw|rawsent|ana|match|ex|spell|java> < wejście.txt > wyjście.jsonl
 # Domyślnie (od 2026-12-02) nocna kompilacja LT 6.9-SNAPSHOT (po reformie pisowni) w kontenerze splot-lt-snapshot.
 # Wydanie 6.8: LT_CONTAINER=splot-lt-probe LT_HOME=/LanguageTool oracle/run.sh …
 C=${LT_CONTAINER:-splot-lt-snapshot}

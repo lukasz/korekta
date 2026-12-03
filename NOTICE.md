@@ -25,14 +25,19 @@ Wydanie dla przeglądarki (`dist/korekta/<wersja>/`, `npm run build`) zawiera te
 - Licencja: GNU LGPL 2.1 lub nowsza. Copyright (C) Daniel Naber, Marcin Miłkowski i autorzy LanguageToola.
 - Wersja: nocna kompilacja LanguageTool 6.9-SNAPSHOT z 2026-12-01 (`LanguageTool-20261201-snapshot.zip`,
   SHA-256 `1e0f302f133ba2ba6f05de3dba57add9b9250c4280e4f9903e5a7c5b9334d98a`), reguły po reformie pisowni 2026.
-- Dane w `data/lt/` są **bez zmian**: wszystkie 22 pliki są identyczne bajt w bajt z tą kompilacją (20 z katalogu
-  języka polskiego, `segment.srx` i `spelling_global.txt` z `languagetool-core`; sprawdzone 2026-12-03). Są to:
-  `rules/grammar.xml`, `resource/disambiguation.xml`, `segment.srx`, listy słów (`added*.txt`, `removed*.txt`,
-  `multiwords.txt`, `nie_compar_exceptions.txt`, `spelling_global.txt`, `hunspell/{spelling,ignore,prohibit}.txt`),
-  `polish_tags.txt` i słowniki (niżej).
+- Dane w `data/lt/` są **bez zmian**: wszystkie 23 pliki są identyczne bajt w bajt z tą kompilacją (20 z katalogu
+  języka polskiego, `segment.srx` i `spelling_global.txt` z `languagetool-core`, `MessagesBundle_pl.properties`
+  z katalogu `org/languagetool` kompilacji; sprawdzone 2026-12-03). Są to: `rules/grammar.xml`,
+  `resource/disambiguation.xml`, `segment.srx`, listy słów (`added*.txt`, `removed*.txt`, `multiwords.txt`,
+  `nie_compar_exceptions.txt`, `spelling_global.txt`, `hunspell/{spelling,ignore,prohibit}.txt`), `polish_tags.txt`,
+  komunikaty reguł napisanych w Javie (`MessagesBundle_pl.properties`, z którego budowanie wybiera potrzebne klucze)
+  i słowniki (niżej).
 - Kod przeniesiony z LanguageToola, ze zmianami opisanymi w nagłówkach plików: `src/` (tokenizer, tager,
-  ujednoznacznianie, dopasowanie reguł, komunikaty, synteza, pisownia i podpowiedzi, odsiew nakładania)
-  i `tools/compile.py` (kompilator reguł XML).
+  ujednoznacznianie, dopasowanie reguł, komunikaty, synteza, pisownia i podpowiedzi, odsiew nakładania, reguły
+  napisane w Javie w `src/javarules.ts`: spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzenia,
+  niesparowane nawiasy i cudzysłowy) i `tools/compile.py` (kompilator reguł XML).
+- Celowe odstępstwo od LanguageToola: opcja `curlyQuotesPair` (w aplikacji włączona, w testach zgodności wyłączona)
+  uznaje “…” za parę cudzysłowów w regule niesparowanych nawiasów; test `test/fixes-check.ts`.
 
 ## Morfologik (biblioteka)
 

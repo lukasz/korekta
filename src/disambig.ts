@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-02; źródła i licencje: nagłówek poniżej i NOTICE.md.
+// Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-03; źródła i licencje: nagłówek poniżej i NOTICE.md.
 /**
  * Etap ujednoznaczniania — port z LanguageToola 6.8:
  *   JLanguageTool.getRawAnalyzedSentence (składanie zdania), XmlRuleDisambiguator +
@@ -506,6 +506,14 @@ export class Disambiguator {
 
   /** Surowe tokeny zdania (z taggera) → tokeny bez białych znaków po ujednoznacznieniu. */
   analyze(raw: RawToken[], lastInParagraph: boolean): SToken[] {
+    return this.analyzeFull(raw, lastInParagraph).tokens;
+  }
+
+  /**
+   * Jak `analyze`, a do tego pełne zdanie z białymi znakami (AnalyzedSentence.getTokens) — potrzebne regułom Javy
+   * (src/javarules.ts), które patrzą na spacje.
+   */
+  analyzeFull(raw: RawToken[], lastInParagraph: boolean): { full: (SToken & { isWs: boolean })[]; tokens: SToken[] } {
     const s = assemble(raw);
     const view = s.full.filter(nonBlank);
     const after = applyRules(view, this.rules, this.uni, this.prefilter, this.addDedupe);
@@ -518,6 +526,6 @@ export class Disambiguator {
     }
     this.chunker.apply(s);
     if (lastInParagraph && s.full.length > 0) setParaEnd(s.full[s.full.length - 1]);
-    return s.full.filter(nonBlank);
+    return { full: s.full, tokens: s.full.filter(nonBlank) };
   }
 }

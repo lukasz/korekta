@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-02; źródła i licencje: nagłówek poniżej i NOTICE.md.
+// Zmieniono w projekcie Splot: przeniesione z Javy do TypeScriptu (kompilator: do Pythona) i dostosowane, 2026-11-30 – 2026-12-03; źródła i licencje: nagłówek poniżej i NOTICE.md.
 /**
  * Wykrywanie błędów pisowni (bez podpowiedzi — te są w osobnym module).
  *
@@ -319,6 +319,12 @@ const NO_LATIN_LETTER = /^[^\p{Script=Latin}]+$/u;
 const WORD_FOR_SPELLER = /^[\p{L}\d\p{P}\p{Zs}]+$/u;
 const MAX_TOKEN_LENGTH = 200;
 
+/** StringTools.isEmoji: słowo z parą zastępczą (np. 😂), które nie jest zwykłym słowem. Używa też src/javarules.ts. */
+export function isEmoji(word: string): boolean {
+  if (word.length > 1 && [...word].length !== word.length) return !WORD_FOR_SPELLER.test(word);
+  return false;
+}
+
 export class SpellChecker {
   private readonly spellers: MSpeller[];
   private readonly ignored = new Set<string>();
@@ -375,9 +381,7 @@ export class SpellChecker {
     else if (word.endsWith('.') && !this.ignored.has(word)) base = this.isIgnoredNoCase(word.substring(0, word.length - 1));
     else base = this.isIgnoredNoCase(word);
     if (base) return true;
-    // StringTools.isEmoji
-    if (word.length > 1 && [...word].length !== word.length) return !WORD_FOR_SPELLER.test(word);
-    return false;
+    return isEmoji(word);
   }
 
   /** MorfologikPolishSpellerRule.isNotCompound: złożenia z przedrostkiem i przymiotniki złożone nie są błędem. */
