@@ -12,7 +12,12 @@ Użycie: python3 tools/compile.py data/pl68 build
 
 Zmiana 2026-12-02 (komunikaty i podpowiedzi): reguły dostają też krótki komunikat (<short>, pole "short") i flagi
 suppress_misspelled (pole "messageSuppress" oraz "sm" przy sugestii) — semantyka jak w PatternRuleHandler.
+
+Zmiana 2026-12-03 (frazy): <phrases> i <phraseref> we wzorcach reguł — fraza rozwijana w miejscu użycia, każda
+alternatywa (<includephrases>) to osobny wariant reguły; odwołania <match no> w tokenach frazy przesuwane jak
+w XMLRuleHandler.processElement (preparePhrase, finalizePhrase, endElement RULE w PatternRuleHandler).
 """
+import copy
 import json
 import re
 import sys
@@ -142,8 +147,9 @@ def parse_token(el, pattern_cs):
 
 
 class PatternState:
-    def __init__(self, cs):
+    def __init__(self, cs, phrase_ids=frozenset()):
         self.cs = cs
+        self.phrase_ids = phrase_ids  # id() elementów <token> wstawionych z frazy (expand_phraseref)
         self.tokens = []
         self.count = 0          # tokenCounter / tokenCountForMarker (liczone po tokenach XML)
         self.in_marker = False
@@ -167,7 +173,10 @@ def walk_pattern(el, st):
     for ch in el:
         t = ch.tag
         if t == "token":
-            st.add(parse_token(ch, st.cs))
+            tok = parse_token(ch, st.cs)
+            if id(ch) in st.phrase_ids:
+                tok["_phrase"] = True
+            st.add(tok)
         elif t in ("and", "or"):
             members = []
             wrapped = False  # <and><marker>…</marker></and>: cała grupa leży w znaczniku
@@ -235,12 +244,25 @@ def walk_pattern(el, st):
             raise Unsupported(f"pattern/{t}")
 
 
-def parse_pattern(el):
+def shift_phrase_refs(tokens):
+    """XMLRuleHandler.processElement: token z frazy, który ma <match no=N> i nie stoi na początku wzorca, dostaje
+    N + pozycja − 1 (także w tekście „\\N”). Wzór LT — przenoszony 1:1, łącznie z tym, że dla tokenu nie będącego
+    drugim we frazie daje inne przesunięcie niż „początek frazy”."""
+    for counter, tok in enumerate(tokens):
+        if tok.pop("_phrase", False) and counter > 0 and "ref" in tok:
+            old = int(tok["ref"]["no"])
+            new = old + counter - 1
+            tok["ref"] = dict(tok["ref"], no=str(new))
+            tok["text"] = tok["text"].replace("\\" + str(old), "\\" + str(new))
+
+
+def parse_pattern(el, phrase_ids=frozenset()):
     for a in el.attrib:
         if a not in ("case_sensitive", "raw_pos"):
             raise Unsupported(f"pattern@{a}")
-    st = PatternState(el.get("case_sensitive") == YES)
+    st = PatternState(el.get("case_sensitive") == YES, phrase_ids)
     walk_pattern(el, st)
+    shift_phrase_refs(st.tokens)
     out = {"tokens": st.tokens}
     if st.marker_start != -1:
         out["markerStart"] = st.marker_start
@@ -350,8 +372,69 @@ def expand_or(tokens):
     return variants
 
 
+def phrase_defs(root):
+    """<phrases>: id → alternatywy, każda to lista elementów <token> (XMLRuleHandler.preparePhrase/finalizePhrase).
+    <includephrases> dokłada alternatywy wskazanych (wcześniej zdefiniowanych) fraz; tokeny frazy doklejane są do
+    każdej z nich. Odwołanie do nieznanej frazy LT pomija bez błędu — tu tak samo."""
+    out = {}
+    phr = root.find("phrases")
+    if phr is None:
+        return out
+    for p in phr.findall("phrase"):
+        alts, toks = [], []
+        for ch in p:
+            if ch.tag == "includephrases":
+                for ref in ch:
+                    if ref.tag != "phraseref":
+                        raise ValueError(f"includephrases/{ref.tag} we frazie {p.get('id')}")
+                    alts.extend(out.get(ref.get("idref"), []))
+            elif ch.tag == "token":
+                toks.append(ch)
+            else:
+                raise ValueError(f"phrase/{ch.tag} we frazie {p.get('id')}")
+        out[p.get("id")] = [a + toks for a in alts] if alts else [toks]
+    return out
+
+
+def expand_phraseref(pat, phrases):
+    """Wzorzec z <phraseref> → po jednej kopii wzorca na każdą alternatywę frazy, z tokenami frazy w miejscu
+    odwołania (wewnątrz <marker>, jeśli odwołanie tam stało — PatternToken.setInsideMarker w preparePhrase).
+
+    Zwraca listę (element wzorca, id() tokenów z frazy). Obsługiwane jest to, co LT robi przewidywalnie: jedno
+    odwołanie we wzorcu. Znacznik liczy w LT frazę jako jeden element (tokenCountForMarker++), więc fraza
+    wielotokenowa we wzorcu ze znacznikiem dałaby inne granice podkreślenia — taki przypadek nie jest kompilowany."""
+    refs = list(pat.iter("phraseref"))
+    if not refs:
+        return [(pat, frozenset())]
+    if len(refs) > 1:
+        raise Unsupported("kilka phraseref we wzorcu")
+    idref = refs[0].get("idref")
+    alts = phrases.get(idref)
+    if not alts:
+        raise Unsupported(f"phraseref do nieznanej frazy {idref}")
+    if any(len(a) != 1 for a in alts) and pat.find(".//marker") is not None:
+        raise Unsupported("phraseref wielotokenowy we wzorcu ze znacznikiem")
+    out = []
+    for alt in alts:
+        pc = copy.deepcopy(pat)
+        parent = next(e for e in pc.iter() if any(c.tag == "phraseref" for c in e))
+        i = next(k for k, c in enumerate(parent) if c.tag == "phraseref")
+        parent.remove(parent[i])
+        new = [copy.deepcopy(t) for t in alt]
+        for j, t in enumerate(new):
+            t.tail = None
+            parent.insert(i + j, t)
+        out.append((pc, frozenset(id(t) for t in new)))
+    return out
+
+
+PHRASES = {}
+
+
 def compile_grammar(path):
     root = ET.parse(path).getroot()
+    PHRASES.clear()
+    PHRASES.update(phrase_defs(root))
     out = {"unification": unification_defs(root), "rules": [], "categories": []}
     stats = {"rules": 0, "groups": 0, "unsupported": {}}
     for cat in root.findall("category"):
@@ -386,7 +469,9 @@ def emit_rule(out, stats, r, rid, sub, name, cat, parent_off, group_anti, group=
         pat = r.find("pattern")
         if pat is None:
             raise Unsupported("brak <pattern>")
-        p = parse_pattern(pat)
+        # Każda alternatywa frazy to osobna reguła o tym samym id i sub (endElement RULE → createRules dla każdej).
+        parsed = [parse_pattern(pc, ids) for pc, ids in expand_phraseref(pat, PHRASES)]
+        p = parsed[0]
         rule.update(p)
         rule["anti"] = [parse_antipattern(a) for a in group_anti + r.findall("antipattern")]
         msg = r.find("message")
@@ -417,7 +502,7 @@ def emit_rule(out, stats, r, rid, sub, name, cat, parent_off, group_anti, group=
         f = r.find("filter")
         if f is not None:
             rule["filter"] = {"class": f.get("class"), "args": f.get("args")}
-        variants = expand_or(rule["tokens"])
+        variants = [v for q in parsed for v in expand_or(q["tokens"])]
         if len(variants) > 1:
             rule["variants"] = variants
     except Unsupported as e:

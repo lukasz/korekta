@@ -68,6 +68,7 @@ w miejsce dostarczonego.
 ## Czego jeszcze nie ma
 
 - Reguł LanguageToola napisanych w Javie poza pisownią (np. niesparowane nawiasy, powtórzone słowa, spacje, myślniki)
-  oraz 23 reguł XML (`phraseref` 21, `<regexp>` 2) i 10 reguł z filtrami w Javie.
+  oraz 13 reguł XML: 2 reguły `<regexp>`, 10 z filtrami w Javie (daty, dekady) i `OPATRZYC_W` (odwołanie do tokenu
+  z `setpos` we frazie). Frazy (`<phrases>`, `<phraseref>`) są obsługiwane od 2026-12-03.
 - Odmiany słów dodanych do słownika projektu, które słownik już zna w innym znaczeniu (np. nazwa „Kwarcyt” przy
   skale „kwarcyt”): takie wpisy są dziś pomijane.

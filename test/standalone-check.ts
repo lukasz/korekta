@@ -4,11 +4,15 @@
 // Użycie: node test/standalone-check.ts [korpus ...]   (domyślnie wszystkie z test/data)
 import { existsSync, readFileSync } from 'node:fs';
 import type { DetailedHit } from '../src/checker.ts';
+import { loadGrammar } from '../src/load.ts';
 import { BUILD, CORPORA, TEST_DATA, jsonl, nodeEngine, paragraphs } from './node-engine.ts';
 
 const engine = nodeEngine(true);
-const unsupported = new Set<string>();
-for (const r of JSON.parse(readFileSync(BUILD + 'grammar.json', 'utf8')).rules) if (r.unsupported || r.filter) unsupported.add(r.id + '#' + r.sub);
+// Reguły, których silnik nie wykonuje — według samego silnika (loadGrammar), nie tylko kompilatora: część konstrukcji
+// (filtry w Javie, raw_pos, odwołania z setpos w tokenach) odrzuca dopiero wczytanie reguły.
+const unsupported = new Set(loadGrammar(JSON.parse(readFileSync(BUILD + 'grammar.json', 'utf8'))).rules
+  .filter((r) => r.unsupported).map((r) => r.json.id + '#' + r.json.sub));
+console.log(`reguły nieobsługiwane przez silnik: ${unsupported.size}`);
 const key = (h: { id: string; sub: string; from: number; to: number }) => `${h.id}#${h.sub}@${h.from}-${h.to}`;
 let bad = false;
 const names = process.argv.slice(2);
