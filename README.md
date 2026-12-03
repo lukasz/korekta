@@ -42,8 +42,8 @@ npm test
   i pisownia wobec LanguageToola, akapit po akapicie (wzorce `test/data/oracle-{match,msg,spell,java}-*.jsonl`).
 - `test/shown-check.ts` — to, co widzi użytkownik: podkreślenia po odsiewie nakładania i pierwsza podpowiedź każdego
   wobec `lt.check` ograniczonego do reguł obsługiwanych przez silnik (`oracle/shown.sh`).
-- `test/fixes-check.ts` — celowe odstępstwa od LanguageToola (opcje silnika, w testach zgodności wyłączone): “…” jako
-  para cudzysłowów (`curlyQuotesPair`).
+- `test/fixes-check.ts` — celowe odstępstwa od LanguageToola (opcje silnika, w testach zgodności wyłączone): “…” i „…"
+  (prosty znak zamykający) jako pary cudzysłowów (`extraQuotePairs`).
 - `test/dist-check.ts` — zbudowane wydanie przez protokół wątku: wczytanie z manifestu, sprawdzenie, podpowiedzi,
   słownik projektu (także słowa znane słownikowi w innym znaczeniu), licencje w wydaniu.
 
@@ -80,6 +80,6 @@ w miejsce dostarczonego.
 
 - **0.2.0** — frazy w regułach XML (20 reguł przecinkowych więcej, m.in. „poza tym”, przecinek przed „a”, „zamiast”);
   sześć reguł napisanych w Javie (spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzone słowa,
-  niesparowane nawiasy i cudzysłowy) z opcją `curlyQuotesPair`; słowo dodane do słownika projektu, które słownik zna
+  niesparowane nawiasy i cudzysłowy) z opcją `extraQuotePairs` (“…” i „…" jako pary); słowo dodane do słownika projektu, które słownik zna
   w innym znaczeniu („Kwarcyt” przy skale „kwarcyt”), dostaje odmianę — do słownika trafiają tylko formy nieznane.
 - **0.1.0** — pierwsze wydanie.

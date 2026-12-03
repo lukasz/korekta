@@ -36,8 +36,9 @@ Wydanie dla przeglądarki (`dist/korekta/<wersja>/`, `npm run build`) zawiera te
   ujednoznacznianie, dopasowanie reguł, komunikaty, synteza, pisownia i podpowiedzi, odsiew nakładania, reguły
   napisane w Javie w `src/javarules.ts`: spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzenia,
   niesparowane nawiasy i cudzysłowy) i `tools/compile.py` (kompilator reguł XML).
-- Celowe odstępstwo od LanguageToola: opcja `curlyQuotesPair` (w aplikacji włączona, w testach zgodności wyłączona)
-  uznaje “…” za parę cudzysłowów w regule niesparowanych nawiasów; test `test/fixes-check.ts`.
+- Celowe odstępstwo od LanguageToola: opcja `extraQuotePairs` (w aplikacji włączona, w testach zgodności wyłączona)
+  uznaje “…” i „…" (prosty znak zamykający) za pary cudzysłowów w regule niesparowanych nawiasów; test
+  `test/fixes-check.ts`.
 
 ## Morfologik (biblioteka)
 

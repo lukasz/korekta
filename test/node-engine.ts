@@ -12,12 +12,12 @@ const txt = (p: string) => readFileSync(p, 'utf8');
 
 /**
  * @param picky true = także reguły „picky” (surowe trafienia jak we wzorcu `match`); edytor używa false
- * @param curlyQuotesPair poprawka Splota w regule nawiasów (“…” jako para) — w testach zgodności z LT wyłączona
+ * @param extraQuotePairs poprawka Splota w regule nawiasów (“…” i „…" jako pary) — w testach zgodności z LT wyłączona
  */
-export function nodeEngine(picky: boolean, curlyQuotesPair = false): Engine {
+export function nodeEngine(picky: boolean, extraQuotePairs = false): Engine {
   const H = RES + 'hunspell/';
   return new Engine({
-    ltVersion: '6.9', negationExceptions: txt(RES + 'nie_compar_exceptions.txt'), picky, curlyQuotesPair,
+    ltVersion: '6.9', negationExceptions: txt(RES + 'nie_compar_exceptions.txt'), picky, extraQuotePairs,
     javaMessages: JSON.parse(txt(BUILD + 'java-messages.json')),
     dict: u8(readFileSync(RES + 'polish.dict')), dictInfo: txt(RES + 'polish.info'),
     added: txt(RES + 'added.txt') + txt(RES + 'added_custom.txt'),

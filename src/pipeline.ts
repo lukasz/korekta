@@ -56,10 +56,10 @@ export interface EngineData {
   /** Komunikaty reguł Javy (build/java-messages.json); bez nich reguły Javy (poza pisownią) są wyłączone. */
   javaMessages?: JavaMessages;
   /**
-   * Poza LT: “…” jako para cudzysłowów w regule nawiasów (LT zgłasza zamykające ”). Domyślnie wyłączone — testy
-   * zgodności z LT; aplikacja włącza.
+   * Poza LT: “…” i „…" (prosty znak zamykający) jako pary cudzysłowów w regule nawiasów (LT zgłasza zamykające ”
+   * albo oba znaki „…"). Domyślnie wyłączone — testy zgodności z LT; aplikacja włącza.
    */
-  curlyQuotesPair?: boolean;
+  extraQuotePairs?: boolean;
 }
 
 /** Trafienie pisowni w akapicie: słowo (bez znaków ukrytych) i znacznik wielkiej litery dla podpowiedzi. */
@@ -118,7 +118,7 @@ export class Engine {
   /** Kategoria i „picky” reguły po kluczu id#sub (do odsiewu nakładania). */
   private readonly ruleMeta = new Map<string, { category: string; picky: boolean }>();
   private readonly javaMessages: JavaMessages | null;
-  private readonly curlyQuotesPair: boolean;
+  private readonly extraQuotePairs: boolean;
   readonly timing = { tag: 0, disambiguate: 0, rules: 0, spell: 0 };
 
   constructor(d: EngineData) {
@@ -140,7 +140,7 @@ export class Engine {
     this.synthTags = d.synth?.tags ?? '';
     this.nameModels = d.nameModels ?? { models: {} };
     this.javaMessages = d.javaMessages ?? null;
-    this.curlyQuotesPair = !!d.curlyQuotesPair;
+    this.extraQuotePairs = !!d.extraQuotePairs;
     if (this.synthDictionary !== null) {
       this.checker.messages = new MessageRenderer({ synth: new PolishSynthesizer(this.synthDictionary, this.synthTags), tagger: this.tagger });
     }
@@ -291,7 +291,7 @@ export class Engine {
       off += s.length;
     });
     const t2 = performance.now();
-    const java = this.javaMessages !== null ? checkJavaRules(analyzed, this.javaMessages, { curlyQuotesPair: this.curlyQuotesPair }) : [];
+    const java = this.javaMessages !== null ? checkJavaRules(analyzed, this.javaMessages, { extraQuotePairs: this.extraQuotePairs }) : [];
     this.timing.rules += performance.now() - t2;
     return { sentences, grammar, spelling, java };
   }

@@ -7,9 +7,10 @@ import { nodeEngine } from './node-engine.ts';
 let bad = false;
 const check = (ok: boolean, what: string) => { console.log(`${ok ? 'OK ' : 'BŁĄD'} ${what}`); if (!ok) bad = true; };
 
-// curlyQuotesPair: “…” to para cudzysłowów w regule nawiasów (PL_UNPAIRED_BRACKETS). LT zna tylko „…”, »…« i "…",
-// więc w tekście z “…” zgłasza każde zamykające ”. Surowe trafienia reguły (po odsiewie to samo miejsce może zająć
-// reguła XML CUDZYSLOW_OTWIERAJACY z podpowiedzią „ — i to jest pożądane).
+// extraQuotePairs: “…” i „…" (prosty zamykający, jak na zwykłej klawiaturze) to pary cudzysłowów w regule nawiasów
+// (PL_UNPAIRED_BRACKETS). LT zna tylko „…”, »…« i "…", więc w takim tekście zgłasza zamykające ” albo OBA znaki „…".
+// Surowe trafienia reguły (po odsiewie to samo miejsce może zająć reguła XML CUDZYSLOW_OTWIERAJACY z podpowiedzią „
+// — i to jest pożądane).
 const fixed = nodeEngine(false, true);
 const lt = nodeEngine(false, false);
 const brackets = (e: typeof lt, p: string) =>
@@ -24,6 +25,15 @@ const cases: [string, string[], string[]][] = [
   ['Powiedział „dobranoc“ i zgasił świecę.', ['„', '“'], ['„']],
   ['Powiedział „dobranoc” i zgasił świecę.', [], []],
   ['Zostawił list (bez podpisu i wyszedł.', ['('], ['(']],
+  // „…" — polskie otwarcie, prosty znak na zamknięcie
+  ['Kliknij „Dodaj" i gotowe.', [], ['„', '"']],
+  ['Wybierz kostkę (albo „losuj") i zatwierdź.', [], ['(', '„', '"', ')']], // LT: zepsuty cudzysłów rozbija też nawias
+  ['Kliknij „Dodaj i gotowe.', ['„'], ['„']],
+  ['Powiedział "dobranoc" i zgasił świecę.', [], []],
+  ['Kliknij „Dodaj” albo „Anuluj" i gotowe.', [], ['„', '"']],
+  // niesparowane zamknięcie przy innym symbolu na stosie — oba znaki zamykające (” i ") nadal zgłaszane
+  ['Zostawił list (bez ” podpisu) i wyszedł.', ['”'], ['”']],
+  ['Zostawił list (bez " podpisu) i wyszedł.', ['"'], ['"']],
 ];
 for (const [p, withFix, withoutFix] of cases) {
   const a = brackets(fixed, p);

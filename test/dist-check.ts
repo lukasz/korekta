@@ -43,7 +43,7 @@ send({ type: 'init', base: BASE });
 const ready = await next();
 check(ready.type === 'ready' && ready.version === version, `start wydania ${version} (pobranie ${ready.ms?.fetch} ms, budowa ${ready.ms?.build} ms)`);
 
-// wątek ma poprawkę Splota w regule nawiasów (“…” jako para) — silnik wzorcowy z src/ też
+// wątek ma poprawkę Splota w regule nawiasów (“…” i „…" jako pary) — silnik wzorcowy z src/ też
 const ref = nodeEngine(false, true);
 for (const name of CORPORA) {
   const paras = paragraphs(`${TEST_DATA}${name}.txt`);
@@ -75,19 +75,24 @@ check(sg2.suggestions?.[0] === 'Borowita', `podpowiedź ze słownika projektu: $
 // ale tylko formy nieznane trafiają do słownika projektu — znane zostają przy odczytaniach ze słownika, więc
 // podkreślenia reguł gramatycznych się nie zmieniają.
 const kw = 'Spotkała Kwarcyta przy kwarcycie, a potem Kwarcytowi dała kwarcyt. Szli przez las i w lesie zabłądzili.';
+const kwParas = [kw, 'Raz wraz przerywały jazdę popsute mosty.'];
 send({ type: 'userWords', id: 30, entries: [] });
 await next();
-send({ type: 'check', id: 31, paragraphs: [kw] });
-const kwBefore = (await next()).results[0];
-send({ type: 'userWords', id: 32, entries: [{ word: 'Kwarcyt' }, { word: 'Las' }] });
+send({ type: 'check', id: 31, paragraphs: kwParas });
+const kwBefore = (await next()).results;
+// tylko imiona i nazwy o stałym temacie: „Orzeł” (orzeł → orła) i „talizman” (małą literą) bez nowych form
+send({ type: 'userWords', id: 32, entries: [{ word: 'Kwarcyt' }, { word: 'Las' }, { word: 'Most' }, { word: 'Orzeł' }, { word: 'talizman' }] });
 const kwSet = await next();
-send({ type: 'check', id: 33, paragraphs: [kw] });
-const kwAfter = (await next()).results[0];
+send({ type: 'check', id: 33, paragraphs: kwParas });
+const kwAfter = (await next()).results;
 const spellW = (hs: any[]) => hs.filter((h) => h.kind === 'spelling').map((h) => kw.slice(h.from, h.to));
-const grammarK = (hs: any[]) => JSON.stringify(hs.filter((h) => h.kind === 'grammar').map((h) => `${h.id}@${h.from}`));
-check(spellW(kwBefore).includes('Kwarcyta') && spellW(kwAfter).length === 0 && kwSet.results?.[0]?.forms > 0,
-  `znane słowo w innym znaczeniu („Kwarcyt”): pisownia ${spellW(kwBefore).join(', ') || 'nic'} → ${spellW(kwAfter).join(', ') || 'nic'}, nowe formy: ${kwSet.results?.[0]?.forms}`);
-check(grammarK(kwBefore) === grammarK(kwAfter), `…a reguły gramatyczne bez zmian (${grammarK(kwAfter)})`);
+const grammarK = (rs: any[][]) => JSON.stringify(rs.map((hs) => hs.filter((h) => h.kind === 'grammar').map((h) => `${h.id}@${h.from}`)));
+const formsOf = (w: string) => kwSet.results?.find((r: any) => r.word === w)?.forms;
+check(spellW(kwBefore[0]).includes('Kwarcyta') && spellW(kwAfter[0]).length === 0 && formsOf('Kwarcyt') > 0,
+  `znane słowo w innym znaczeniu („Kwarcyt”): pisownia ${spellW(kwBefore[0]).join(', ') || 'nic'} → ${spellW(kwAfter[0]).join(', ') || 'nic'}, nowe formy: ${formsOf('Kwarcyt')}`);
+check(formsOf('Orzeł') === 0 && formsOf('talizman') === 0 && formsOf('Most') > 0,
+  `bez form przez analogię: Orzeł ${formsOf('Orzeł')}, talizman ${formsOf('talizman')}; Most ${formsOf('Most')}`);
+check(grammarK(kwAfter).includes('RAZ_WRAZ') && grammarK(kwBefore) === grammarK(kwAfter), `…a reguły gramatyczne bez zmian (${grammarK(kwAfter)})`);
 
 // tryWord: czy sam wpis sprawi, że pisownia przyjmie daną formę — bez zmiany słownika projektu silnika
 const tries: [object, string][] = [[{ word: 'Kwarcyt' }, 'Kwarcyta'], [{ word: 'Borowit', exact: true }, 'Borowita'],
@@ -97,8 +102,8 @@ for (const [entry, form] of tries) {
   send({ type: 'tryWord', id: 40, entry, form });
   tried.push((await next()).accepted);
 }
-send({ type: 'check', id: 41, paragraphs: [kw] });
-const kwAgain = (await next()).results[0];
+send({ type: 'check', id: 41, paragraphs: kwParas });
+const kwAgain = (await next()).results;
 check(tried[0] === true && tried[1] === false && tried[2] === true && JSON.stringify(kwAgain) === JSON.stringify(kwAfter),
   `próba wpisu: Kwarcyt→Kwarcyta ${tried[0]}, Borowit (dokładnie)→Borowita ${tried[1]}, Borowit→Borowita ${tried[2]}, ` +
   `kwarcyt→kwarcyta ${tried[3]}; słownik projektu bez zmian`);

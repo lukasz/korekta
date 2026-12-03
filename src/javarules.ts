@@ -16,7 +16,7 @@
  *   pomocniczo org.languagetool.tools.StringTools (isCamelCase, isNonBreakingWhitespace) i Apache Commons
  *   StringUtils (isNumeric, isNumericSpace).
  * Zmiany: bez gałęzi dla innych języków (holenderski, portugalski); reguły „tekstu” (TextLevelRule) widzą jeden akapit;
- * opcja `curlyQuotesPair` (domyślnie wyłączona, poza LT) dodaje parę cudzysłowów “…” do reguły nawiasów.
+ * opcja `extraQuotePairs` (domyślnie wyłączona, poza LT) dodaje do reguły nawiasów pary cudzysłowów “…” i „…" (prosty zamykający).
  * Komunikaty: MessagesBundle_pl.properties z LanguageToola (build/java-messages.json, tools/compile-messages.ts).
  */
 import { hasPosTag, SENT_END, SENT_START } from './engine.ts';
@@ -50,8 +50,11 @@ export interface JavaHit {
 }
 
 export interface JavaRuleOptions {
-  /** Poza LT: “…” (U+201C/U+201D) jako para w regule nawiasów. LT zgłasza zamykające ” jako niesparowane. */
-  curlyQuotesPair?: boolean;
+  /**
+   * Poza LT: “…” i „…" (prosty znak zamykający, jak na zwykłej klawiaturze) jako pary w regule nawiasów. LT zna tylko
+   * „…”, »…« i "…", więc w takim tekście zgłasza oba znaki każdego cudzysłowu.
+   */
+  extraQuotePairs?: boolean;
 }
 
 /** Reguły w kolejności z Polish.getRelevantRules (ta kolejność decyduje o kolejności trafień). */
@@ -409,9 +412,10 @@ interface SymbolLocator {
   sentence: number;
 }
 
-function unpairedBrackets(sentences: JavaSentence[], msgs: JavaMessages, out: JavaHit[], curly: boolean): void {
-  const start = curly ? [...PL_START, '“'] : PL_START;
-  const end = curly ? [...PL_END, '”'] : PL_END;
+function unpairedBrackets(sentences: JavaSentence[], msgs: JavaMessages, out: JavaHit[], extra: boolean): void {
+  // poza LT (opcja extraQuotePairs): “…” i „…" (prosty znak zamykający, jak na zwykłej klawiaturze) to też pary
+  const start = extra ? [...PL_START, "“", "„"] : PL_START;
+  const end = extra ? [...PL_END, "”", "\""] : PL_END;
   const unique = new Map(end.map((e) => [e, end.filter((x) => x === e).length === 1]));
   const stack: SymbolLocator[] = [];
   const peek = () => stack[stack.length - 1];
@@ -449,7 +453,9 @@ function unpairedBrackets(sentences: JavaSentence[], msgs: JavaMessages, out: Ja
         } else if (unique.get(end[j])) {
           stack.push({ symbol: end[j], closing: true, index: i, startPos, sentence: si });
           return true;
-        } else if (j === end.length - 1) {
+        } else if (extra ? j === end.lastIndexOf(end[j]) : j === end.length - 1) {
+          // LT: niesparowane zamknięcie trafia na stos przy OSTATNIEJ parze listy; z dodatkowymi parami dwa znaki
+          // zamykające (” i ") występują dwa razy, więc każdy dostaje swoje ostatnie wystąpienie — inaczej jeden by zginął
           stack.push({ symbol: end[j], closing: true, index: i, startPos, sentence: si });
           return true;
         }
@@ -553,7 +559,7 @@ export function checkJavaRules(sentences: JavaSentence[], msgs: JavaMessages, op
   uppercaseSentenceStart(sentences, msgs, out);
   multipleWhitespace(sentences, msgs, out);
   sentenceWhitespace(sentences, msgs, out);
-  unpairedBrackets(sentences, msgs, out, !!opts.curlyQuotesPair);
+  unpairedBrackets(sentences, msgs, out, !!opts.extraQuotePairs);
   let off = 0;
   sentences.forEach((s, i) => {
     commaWhitespace(s, i, off, msgs, out);

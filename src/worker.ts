@@ -156,9 +156,9 @@ async function init(base: string): Promise<void> {
       synth: { dict: files['polish_synth.dict'], info: text('polish_synth.info'), tags: text('polish_tags') },
       segment: json('segment'),
       nameModels: json('nameModels'),
-      // reguły Javy (spacje, przecinki, wielka litera, powtórzenia, nawiasy); w edytorze “…” to para cudzysłowów
+      // reguły Javy (spacje, przecinki, wielka litera, powtórzenia, nawiasy); w edytorze “…” i „…" to pary cudzysłowów
       javaMessages: json('javaMessages'),
-      curlyQuotesPair: true,
+      extraQuotePairs: true,
     });
     // pierwsze sprawdzenie rozgrzewa kod (inaczej pierwszy akapit użytkownika trwa kilka razy dłużej)
     engine.checkParagraphShown('Pierwsze zdanie, które rozgrzewa silnik.');
@@ -186,7 +186,9 @@ function addEntry(ud: UserDictionary, w: UserWord): { word: string; model: strin
   // Słowo, które pisownia już przyjmuje („Kwarcyt” — imię, a słownik zna skałę „kwarcyt”; „Las” z „Czarny Las”):
   // odmiana tak, ale do słownika projektu trafiają tylko formy nieznane („Kwarcyta”). Formy znane zostają przy
   // odczytaniach ze słownika — wpis by je zastąpił, zubożył i zmylił reguły gramatyczne. forms 0 = nic nowego.
+  // Tylko imiona i nazwy o stałym temacie (UserDictionary.canInflectKnown) — inaczej analogia dałaby formy błędne.
   const known = !w.exact && !unknown(word);
+  if (known && w.like === undefined && !ud.canInflectKnown(word)) return { word, model: null, forms: 0 };
   try {
     const r = ud.add({ word, like: w.like, exact: w.exact, keep: known ? unknown : undefined });
     return { word, model: r.model, forms: r.forms };

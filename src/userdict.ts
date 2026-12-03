@@ -99,6 +99,22 @@ export class UserDictionary {
     return out;
   }
 
+  /**
+   * Czy słowo znane słownikowi można odmieniać przez analogię jak imię: pisane wielką literą (imię albo nazwa —
+   * słowo pospolite pisane małą literą odmienia się po swojemu, a cudza odmiana przepuściłaby jego literówki:
+   * „talizmana” zamiast „talizmanu”) i o stałym temacie w słowniku — każda forma dopełniacza zaczyna się od słowa
+   * bez ostatniej litery („kwarcyt” → „kwarcytu”, „mgła” → „mgły”). Słowo z wymianą w temacie („orzeł” → „orła”,
+   * „sokół” → „sokoła”) dałoby przez analogię formy błędne („Orzła”), więc zostaje bez wpisu.
+   */
+  canInflectKnown(word: string): boolean {
+    if (!/^\p{Lu}\p{Ll}+$/u.test(word)) return false;
+    const lower = word.toLowerCase();
+    const gen = this.paradigm(lower, ':sg:gen').map(([f]) => f.toLowerCase());
+    const stem = lower.slice(0, -1);
+    // bez dopełniacza (forma odmieniona, np. „Kwarcyty”, albo słowo nieodmienne) — nie ma czego porównać
+    return gen.length > 0 && gen.every((f) => f.startsWith(stem));
+  }
+
   private isLemma(word: string): boolean {
     return this.analysis.lookup(word).some((r) => r.stem === word);
   }
