@@ -2,6 +2,7 @@
 // Silnik w Node z danymi modułu: data/lt (zasoby LanguageToola) + build/ (reguły skompilowane przez `npm run compile`).
 import { existsSync, readFileSync } from 'node:fs';
 import { Engine } from '../src/pipeline.ts';
+import type { ExtensionFactory } from '../src/extension.ts';
 
 export const RES = 'data/lt/resource/';
 export const BUILD = 'build/';
@@ -13,8 +14,13 @@ const txt = (p: string) => readFileSync(p, 'utf8');
 /**
  * @param picky true = także reguły „picky” (surowe trafienia jak we wzorcu `match`); edytor używa false
  * @param extraQuotePairs poprawka Splota w regule nawiasów (“…” i „…" jako pary) — w testach zgodności z LT wyłączona
+ * @param extensions rozszerzenia silnika (src/extension.ts); obiekt opcji (dawny parametr) — błąd
  */
-export function nodeEngine(picky: boolean, extraQuotePairs = false): Engine {
+export function nodeEngine(picky: boolean, extraQuotePairs = false, extensions: ExtensionFactory[] | Record<string, unknown> = []): Engine {
+  if (!Array.isArray(extensions)) {
+    if (Object.keys(extensions).length) throw new Error('nodeEngine: trzeci argument to lista rozszerzeń (ExtensionFactory[]); własne reguły podaje się jako rozszerzenia');
+    extensions = [];
+  }
   const H = RES + 'hunspell/';
   return new Engine({
     ltVersion: '6.9', negationExceptions: txt(RES + 'nie_compar_exceptions.txt'), picky, extraQuotePairs,
@@ -31,6 +37,7 @@ export function nodeEngine(picky: boolean, extraQuotePairs = false): Engine {
     synth: { dict: u8(readFileSync(RES + 'polish_synth.dict')), info: txt(RES + 'polish_synth.info'), tags: txt(RES + 'polish_tags.txt') },
     segment: JSON.parse(txt(BUILD + 'segment-pl.json')),
     nameModels: JSON.parse(txt(BUILD + 'name-models.json')),
+    extensions,
   });
 }
 

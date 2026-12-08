@@ -1,8 +1,8 @@
-# Lingwista
+# Korekta
 
 Korekta polskiego tekstu w przeglądarce: pisownia, gramatyka i interpunkcja według reguł i słowników LanguageToola,
 wykonywane w Web Workerze, bez serwera i bez wysyłania tekstu. Wynik dla tych samych reguł jest identyczny z LanguageToolem
-(testy niżej). Lingwista powstał dla aplikacji [Splot](https://splot.ink), która używa go jako osobnego modułu.
+(testy niżej). Korekta powstała dla aplikacji [Splot](https://splot.ink), która używa jej jako osobnego modułu.
 
 Licencja: **LGPL 2.1 lub nowsza** (`LICENSE`); pochodzenie kodu i danych, autorzy i ich licencje: `NOTICE.md`.
 
@@ -14,7 +14,8 @@ Licencja: **LGPL 2.1 lub nowsza** (`LICENSE`); pochodzenie kodu i danych, autorz
   w LanguageToolu w Javie (`javarules.ts`: spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzone
   słowa, niesparowane nawiasy i cudzysłowy), komunikaty i synteza form (`messages.ts`, `synth.ts`), pisownia i podpowiedzi (`spell.ts`, `suggest.ts`,
   `spellsuggest.ts`), słownik projektu (`userdict.ts`), odsiew nakładających się podkreśleń (`overlap.ts`),
-  całość (`pipeline.ts`: `Engine.checkParagraphShown(akapit)`) i wątek z protokołem dla edytora (`worker.ts`).
+  całość (`pipeline.ts`: `Engine.checkParagraphShown(akapit)`), punkt rozszerzeń dla własnych reguł i podpowiedzi
+  spoza LanguageToola (`extension.ts`) i wątek z protokołem dla edytora (`worker.ts`).
 - `data/lt/` — reguły i słowniki LanguageToola 6.9-SNAPSHOT (po reformie pisowni 2026), bez zmian.
 - `tools/` — kompilator reguł XML → JSON (`compile.py`), reguł podziału na zdania (`compile-srx.ts`), wzorce odmiany
   wymyślonych słów według końcówki, wyuczone ze słownika (`build-name-models.ts` → `build/name-models.json`: nazwy własne
@@ -42,10 +43,12 @@ npm test
   i pisownia wobec LanguageToola, akapit po akapicie (wzorce `test/data/oracle-{match,msg,spell,java}-*.jsonl`).
 - `test/shown-check.ts` — to, co widzi użytkownik: podkreślenia po odsiewie nakładania i pierwsza podpowiedź każdego
   wobec `lt.check` ograniczonego do reguł obsługiwanych przez silnik (`oracle/shown.sh`).
-- `test/fixes-check.ts` — celowe odstępstwa od LanguageToola (opcje silnika, w testach zgodności wyłączone): “…” i „…"
-  (prosty znak zamykający) jako pary cudzysłowów (`extraQuotePairs`).
+- `test/odstepstwa-check.ts` — celowe odstępstwo od LanguageToola (opcja silnika, w testach zgodności wyłączona):
+  “…” i „…" (prosty znak zamykający) jako pary cudzysłowów (`extraQuotePairs`).
+- `test/extension-check.ts` — punkt rozszerzeń (`src/extension.ts`): każde wpięcie na rozszerzeniu testowym.
 - `test/dist-check.ts` — zbudowane wydanie przez protokół wątku: wczytanie z manifestu, sprawdzenie, podpowiedzi,
-  słownik projektu (także słowa znane słownikowi w innym znaczeniu), licencje w wydaniu.
+  słownik projektu (także słowa znane słownikowi w innym znaczeniu), odmiana wpisu (`inflect`), rozszerzenia z `init`
+  (pliki testowe `test/rozszerzenia/`; nieudane są pomijane), licencje w wydaniu.
 
 Teksty testowe: 61 zdań testowych, proza napisana do testów, tekst wywołujący reguły Javy (`java.txt`: przypadki
 graniczne, nakładania z pisownią i regułami XML, twarde spacje) i przykłady z reguł LanguageToola. Testy biorą też

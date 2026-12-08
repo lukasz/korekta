@@ -1,13 +1,13 @@
 # Pochodzenie i licencje
 
-Lingwista jest udostępniany na licencji **GNU LGPL 2.1 lub nowszej** (plik `LICENSE`, w wydaniu `LICENSE.txt`).
-Źródła: https://github.com/lukasz/lingwista
+Korekta jest udostępniana na licencji **GNU LGPL 2.1 lub nowszej** (plik `LICENSE`, w wydaniu `LICENSE.txt`).
+Źródła: https://github.com/lukasz/korekta
 
 To dzieło pochodne LanguageToola: część kodu to przeniesione do TypeScriptu klasy LanguageToola i Morfologika,
 a dane (reguły, słowniki) pochodzą z LanguageToola. Każdy plik z kodem przeniesionym z innego projektu mówi
 w nagłówku, z jakich klas pochodzi, na jakiej licencji i kiedy go zmieniono.
 
-Lingwista powstał dla aplikacji Splot (https://splot.ink), która ładuje go jako osobny moduł (Web Worker z danymi).
+Korekta powstała dla aplikacji Splot (https://splot.ink), która ładuje ją jako osobny moduł (Web Worker z danymi).
 
 Wydanie dla przeglądarki (`dist/korekta/<wersja>/`, `npm run build`) zawiera ten plik, tekst licencji i noty autorów:
 
@@ -38,7 +38,9 @@ Wydanie dla przeglądarki (`dist/korekta/<wersja>/`, `npm run build`) zawiera te
   niesparowane nawiasy i cudzysłowy) i `tools/compile.py` (kompilator reguł XML).
 - Celowe odstępstwo od LanguageToola: opcja `extraQuotePairs` (w aplikacji włączona, w testach zgodności wyłączona)
   uznaje “…” i „…" (prosty znak zamykający) za pary cudzysłowów w regule niesparowanych nawiasów; test
-  `test/fixes-check.ts`.
+  `test/odstepstwa-check.ts`.
+- Punkt rozszerzeń (`src/extension.ts`, `EngineData.extensions`): własne reguły i podpowiedzi spoza LanguageToola
+  podawane z zewnątrz; bez rozszerzeń silnik zachowuje się jak LanguageTool. Test `test/extension-check.ts`.
 
 ## Morfologik (biblioteka)
 

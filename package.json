@@ -1,12 +1,12 @@
 {
-  "name": "lingwista",
-  "version": "0.2.0",
+  "name": "korekta",
+  "version": "0.3.0",
   "description": "Korekta języka polskiego w przeglądarce: reguły, słowniki i pisownia LanguageToola wykonywane lokalnie, bez serwera.",
   "license": "LGPL-2.1-or-later",
-  "homepage": "https://github.com/lukasz/lingwista",
+  "homepage": "https://github.com/lukasz/korekta",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lukasz/lingwista.git"
+    "url": "git+https://github.com/lukasz/korekta.git"
   },
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
   "scripts": {
     "compile": "mkdir -p build && python3 -I tools/compile.py data/lt build && node tools/compile-srx.ts data/lt/resource/segment.srx build/segment-pl.json --unicode-classes && node tools/build-name-models.ts && node tools/compile-messages.ts",
     "build": "npm run compile && node tools/build-dist.ts",
-    "test": "node test/standalone-check.ts && node test/shown-check.ts && node test/fixes-check.ts && node test/dist-check.ts",
+    "test": "node test/standalone-check.ts && node test/shown-check.ts && node test/odstepstwa-check.ts && node test/extension-check.ts && node test/dist-check.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

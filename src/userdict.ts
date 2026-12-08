@@ -260,6 +260,20 @@ export class UserDictionary {
     return found.map((c) => ({ word: c.word, distance: c.distance }));
   }
 
+  /**
+   * Formy, które wniósł wpis, z tagami: [forma, tag]. Forma wnosząca kilka odczytań występuje kilka razy; forma bez
+   * odczytań (dokładna, słowo bez wzorca) ma tag pusty. Kolejność jak w słowniku syntezy wzorca.
+   */
+  entryForms(word: string): Array<[string, string]> {
+    const out: Array<[string, string]> = [];
+    for (const f of this.byEntry.get(word) ?? []) {
+      const tags = (this.forms.get(f) ?? []).filter((r) => r.lemma === word).map((r) => r.pos ?? '');
+      if (tags.length === 0) out.push([f, '']);
+      else for (const t of tags) out.push([f, t]);
+    }
+    return out;
+  }
+
   /** Czy pisownia ma przyjąć słowo (te same reguły wielkości liter co słownik główny). */
   accepts(word: string): boolean {
     return findByCase(word, (w) => this.forms.has(w)) !== null;

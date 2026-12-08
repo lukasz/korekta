@@ -468,6 +468,13 @@ function unpairedBrackets(sentences: JavaSentence[], msgs: JavaMessages, out: Ja
   sentences.forEach((s, si) => {
     const tokens = s.tokens;
     for (let i = 1; i < tokens.length; i++) {
+      // poza LT (extraQuotePairs): prosty " w pozycji zamykającej zamyka otwarte „ także po nawiasie czy pytajniku
+      // („(kopia)", „Co to znaczy?") — inaczej para "…" (sprawdzana wcześniej) uznałaby go za otwierający
+      if (extra && tokens[i].text === '"' && stack.length > 0 && peek().symbol === '„' && !tokens[i].ws
+        && (i === tokens.length - 1 || tokens[i + 1].ws || PUNCTUATION.test(tokens[i + 1].text))) {
+        stack.pop();
+        continue;
+      }
       for (let j = 0; j < start.length; j++) if (fill(base, tokens, i, j, si)) break;
     }
     base += s.text.length;

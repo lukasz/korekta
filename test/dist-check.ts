@@ -5,6 +5,7 @@
 // Użycie: npm run build && node test/dist-check.ts
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import { CORPORA, TEST_DATA, nodeEngine, paragraphs } from './node-engine.ts';
 
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
@@ -130,6 +131,55 @@ decodedByServer = 'data/polish.dict.gz';
 send({ type: 'init', base: BASE });
 check((await next()).type === 'ready', 'plik rozpakowany już przez przeglądarkę (Content-Encoding: gzip) też przyjęty');
 decodedByServer = null;
+
+// inflect: odmiana wpisu do pokazania (wszystkie formy, także znane słownikowi), bez zmiany słownika projektu silnika
+const spellingOf = (p: string, hs: any[]) => hs.filter((h) => h.kind === 'spelling').map((h) => p.slice(h.from, h.to));
+const inflected: Record<string, any> = {};
+for (const entry of [{ word: 'Borowit', like: 'Hipolit' }, { word: 'Kwarcyt' }, { word: 'Ksyl', exact: true }, { word: 'Lorem ipsum' }, { word: 'Orzeł' }, { word: 'Borowit' }]) {
+  send({ type: 'inflect', id: 45, entry });
+  const r = await next();
+  inflected[`${entry.word}${'like' in entry ? '~' + entry.like : ''}`] = r;
+}
+const fs = (k: string) => (inflected[k]?.forms ?? []) as [string, string][];
+const has = (k: string, form: string, tag: string) => fs(k).some(([f, t]) => f === form && t.includes(tag));
+check(inflected['Borowit~Hipolit']?.type === 'inflected' && inflected['Borowit~Hipolit'].model === 'Hipolit' && !inflected['Borowit~Hipolit'].auto
+  && has('Borowit~Hipolit', 'Borowit', 'sg:nom') && has('Borowit~Hipolit', 'Borowita', 'sg:gen') && has('Borowit~Hipolit', 'Borowicie', 'sg:loc'),
+  `odmiana wpisu: Borowit jak Hipolit → ${fs('Borowit~Hipolit').length} form (${fs('Borowit~Hipolit').slice(0, 3).map(([f]) => f).join(', ')}…)`);
+check(inflected['Borowit']?.auto === true && inflected['Borowit'].model !== null, `odmiana z wzorcem dobranym automatycznie: Borowit ~ ${inflected['Borowit']?.model}`);
+check(has('Kwarcyt', 'Kwarcyt', 'sg:nom') && has('Kwarcyt', 'Kwarcyta', 'sg:gen') && has('Kwarcyt', 'Kwarcytowi', 'sg:dat'),
+  `odmiana słowa znanego w innym znaczeniu: Kwarcyt → ${fs('Kwarcyt').length} form, także znane („Kwarcyt”)`);
+check(JSON.stringify(fs('Ksyl')) === '[["Ksyl",""]]' && JSON.stringify(fs('Lorem ipsum')) === '[["Lorem ipsum",""]]' && JSON.stringify(fs('Orzeł')) === '[["Orzeł",""]]',
+  'bez odmiany: forma dokładna, fraza, słowo znane o zmiennym temacie (Orzeł)');
+const extText = 'Spojrzał na Borowita.';
+send({ type: 'check', id: 46, paragraphs: [extText] });
+check(JSON.stringify(spellingOf(extText, (await next()).results[0])) === '["Borowita"]', 'po inflect słownik projektu silnika bez zmian');
+
+// rozszerzenia z init: wczytane i użyte; nieudane (brak pliku, błąd przy budowie) pominięte, silnik startuje bez nich
+const extUrl = (f: string) => pathToFileURL(`test/rozszerzenia/${f}`).href;
+send({ type: 'init', base: BASE, extensions: [{ url: extUrl('dobre.js'), options: { words: ['Borowita'] } }] });
+const withExt = await next();
+send({ type: 'check', id: 50, paragraphs: [extText] });
+const extHits = spellingOf(extText, (await next()).results[0]);
+check(withExt.type === 'ready' && withExt.extensions?.length === 1 && withExt.extensions[0].name === 'test' && withExt.extensions[0].version === '1' && extHits.length === 0,
+  `rozszerzenie z init: ${withExt.extensions?.map((x: any) => `${x.name} ${x.version}`).join(', ')}; podkreślenia pisowni: ${extHits.join(', ') || 'nic'}`);
+// kontekst akapitu (`check` z context.names) dochodzi do rozszerzenia; ten sam tekst bez kontekstu nie bierze wyniku z pamięci
+const ctxText = 'Spojrzał na Ksyla i Borowita.';
+send({ type: 'check', id: 52, paragraphs: [ctxText], context: { names: ['Ksyla'] } });
+const withCtx = spellingOf(ctxText, (await next()).results[0]);
+send({ type: 'check', id: 53, paragraphs: [ctxText] });
+const withoutCtx = spellingOf(ctxText, (await next()).results[0]);
+check(withCtx.length === 0 && JSON.stringify(withoutCtx) === '["Ksyla"]',
+  `kontekst akapitu w rozszerzeniu: z names [Ksyla] ${withCtx.join(', ') || 'nic'}, bez kontekstu ${withoutCtx.join(', ') || 'nic'}`);
+send({ type: 'init', base: BASE, extensions: [{ url: extUrl('brak.js') }, { url: extUrl('zle.js') }] });
+const startMsgs: any[] = [];
+for (let m = await next(); ; m = await next()) { startMsgs.push(m); if (m.type === 'ready' || m.type === 'failed') break; }
+const failedExt = startMsgs.filter((m) => m.type === 'extensionFailed').map((m) => `${m.url.split('/').pop()}:${m.stage}`).sort();
+const lastStart = startMsgs[startMsgs.length - 1];
+send({ type: 'check', id: 51, paragraphs: [extText] });
+const noExtHits = spellingOf(extText, (await next()).results[0]);
+check(JSON.stringify(failedExt) === '["brak.js:load","zle.js:build"]' && lastStart.type === 'ready' && lastStart.extensions?.length === 0
+  && JSON.stringify(noExtHits) === '["Borowita"]',
+  `nieudane rozszerzenia pominięte (${failedExt.join(', ')}), silnik bez nich: ${noExtHits.join(', ')}`);
 
 // plik zły także bez pamięci podręcznych: start ma się nie udać, bez budowy silnika z takich danych
 corrupt = 'data/grammar.gz';

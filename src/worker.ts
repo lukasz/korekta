@@ -4,10 +4,17 @@
  * Kod własny Splota; ta sama licencja co reszta modułu (LGPL 2.1 lub nowsza).
  *
  * Protokół (pola `id` wracają w odpowiedzi; treść akapitów nigdy nie trafia do komunikatów o błędach):
- *   → { type: 'init', base, cacheName? }             base: adres katalogu wydania (z manifest.json), np. '/korekta/0.1.0/';
- *                                                    cacheName: pamięć Service Workera aplikacji z plikami wydania (do naprawy)
- *   ← { type: 'ready', version, ms: { fetch, build } }  albo  { type: 'failed', stage: 'load' | 'build', message }
- *   → { type: 'check', id, paragraphs: string[] }
+ *   → { type: 'init', base, cacheName?, extensions? } base: adres katalogu wydania (z manifest.json), np. '/korekta/0.1.0/';
+ *                                                    cacheName: pamięć Service Workera aplikacji z plikami wydania (do naprawy);
+ *                                                    extensions: [{ url, options? }] — pliki rozszerzeń (moduły ES,
+ *                                                    `ExtensionModule` w extension.ts), w tej kolejności
+ *   ← { type: 'extensionFailed', url, stage: 'load' | 'build', message }   rozszerzenie pominięte; silnik startuje bez
+ *                                                    niego (korekta podstawowa działa dalej)
+ *   ← { type: 'ready', version, extensions: { url, name?, version? }[], ms: { fetch, build } }
+ *                                                    albo  { type: 'failed', stage: 'load' | 'build', message }
+ *   → { type: 'check', id, paragraphs: string[], context? }   context: { names?: string[] } — słowa z wielkiej litery
+ *                                                    powtarzane w całym dokumencie (ParagraphContext, dla rozszerzeń);
+ *                                                    dotyczy wszystkich akapitów tego wywołania
  *   ← { type: 'checked', id, results: ShownHit[][] }    (pozycje liczone w akapicie; kolejność jak `paragraphs`)
  *   → { type: 'suggest', id, word, sentenceStart }
  *   ← { type: 'suggested', id, suggestions: string[] }
@@ -16,15 +23,20 @@
  *                                                    dostaje tylko formy nieznane — 0, gdy wszystkie są znane)
  *   → { type: 'tryWord', id, entry: UserWord, form }   czy sam ten wpis sprawi, że pisownia przyjmie `form`
  *   ← { type: 'triedWord', id, accepted: boolean }      (słownik projektu silnika się nie zmienia)
- *   ← { type: 'failed', stage: 'check' | 'suggest' | 'userWords' | 'tryWord', id, message }
+ *   → { type: 'inflect', id, entry: UserWord }          odmiana wpisu do pokazania (np. w słowniku aplikacji)
+ *   ← { type: 'inflected', id, word, model, auto, forms: [forma, tag][] }   model: wzorzec odmiany albo null (forma
+ *                                                    dokładna, fraza, słowo znane bez odmiany przez analogię); tag pusty
+ *                                                    = forma bez odczytań; słownik projektu silnika się nie zmienia
+ *   ← { type: 'failed', stage: 'check' | 'suggest' | 'userWords' | 'tryWord' | 'inflect', id, message }
  *
  * Dane: manifest.json wydania wymienia pliki (spakowane gzipem) z rozmiarem i sumą SHA-256 treści po rozpakowaniu.
  * Plik, który się nie zgadza (np. serwer podał stronę aplikacji zamiast danych), przerywa start — silnik nie
  * buduje się z niepewnych danych.
  */
 import { Engine } from './pipeline.ts';
-import type { ShownHit } from './pipeline.ts';
+import type { ParagraphContext, ShownHit } from './pipeline.ts';
 import type { UserDictionary } from './userdict.ts';
+import type { ExtensionFactory, ExtensionModule } from './extension.ts';
 
 export interface UserWord {
   /** Słowo (lemat) albo fraza kilkuwyrazowa. */
@@ -37,6 +49,8 @@ export interface UserWord {
 
 interface ManifestFile { path: string; bytes: number; sha256: string }
 interface Manifest { name: string; version: string; files: Record<string, ManifestFile> }
+interface ExtensionSpec { url: string; options?: unknown }
+interface LoadedExtension { url: string; name?: string; version?: string; factory: ExtensionFactory }
 
 const scope = self as unknown as {
   postMessage(m: unknown): void;
@@ -48,8 +62,8 @@ let engine: Engine | null = null;
 const CACHE_MAX = 4000;
 const cache = new Map<string, ShownHit[]>();
 
-function remember(text: string, hits: ShownHit[]): void {
-  cache.set(text, hits);
+function remember(key: string, hits: ShownHit[]): void {
+  cache.set(key, hits);
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
 }
 
@@ -121,10 +135,33 @@ function fetchFile(base: string, f: ManifestFile): Promise<Uint8Array> {
   });
 }
 
-async function init(base: string): Promise<void> {
+/** Wczytanie rozszerzeń; nieudane są zgłaszane (`extensionFailed`) i pomijane. */
+async function loadExtensions(specs: ExtensionSpec[]): Promise<LoadedExtension[]> {
+  const loaded = await Promise.all(specs.map(async (spec): Promise<LoadedExtension | null> => {
+    try {
+      const mod = (await import(spec.url)) as Partial<ExtensionModule>;
+      if (typeof mod.default !== 'function') throw new Error('brak domyślnego eksportu (options) => ExtensionFactory');
+      const factory = mod.default(spec.options);
+      if (typeof factory !== 'function') throw new Error('domyślny eksport nie zwrócił fabryki rozszerzenia');
+      return { url: spec.url, name: mod.name, version: mod.version, factory };
+    } catch (e) {
+      post({ type: 'extensionFailed', url: spec.url, stage: 'load', message: String((e as Error)?.message ?? e) });
+      return null;
+    }
+  }));
+  return loaded.filter((x): x is LoadedExtension => x !== null);
+}
+
+function extensionSpecs(raw: unknown): ExtensionSpec[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((x) => typeof x?.url === 'string').map((x) => ({ url: x.url as string, options: x.options }));
+}
+
+async function init(base: string, specs: ExtensionSpec[]): Promise<void> {
   const t0 = performance.now();
   let files: Record<string, Uint8Array>;
   let manifest: Manifest;
+  let extensions: LoadedExtension[] = [];
   try {
     manifest = await verified(new URL('manifest.json', base), async (buf) => {
       let m: Manifest;
@@ -133,18 +170,19 @@ async function init(base: string): Promise<void> {
       return m;
     });
     const names = Object.keys(manifest.files);
-    const loaded = await Promise.all(names.map((n) => fetchFile(base, manifest.files[n])));
+    const [loaded, exts] = await Promise.all([Promise.all(names.map((n) => fetchFile(base, manifest.files[n]))), loadExtensions(specs)]);
     files = Object.fromEntries(names.map((n, i) => [n, loaded[i]]));
+    extensions = exts;
   } catch (e) {
     post({ type: 'failed', stage: 'load', message: String((e as Error)?.message ?? e) });
     return;
   }
   const t1 = performance.now();
-  try {
-    const dec = new TextDecoder();
-    const text = (n: string) => dec.decode(files[n]);
-    const json = (n: string) => JSON.parse(text(n));
-    engine = new Engine({
+  const dec = new TextDecoder();
+  const text = (n: string) => dec.decode(files[n]);
+  const json = (n: string) => JSON.parse(text(n));
+  const build = (factories: ExtensionFactory[]): Engine => {
+    const e = new Engine({
       ltVersion: '6.9', negationExceptions: text('nie_compar_exceptions'), picky: false,
       dict: files['polish.dict'], dictInfo: text('polish.info'),
       added: text('added') + text('added_custom'), removed: text('removed') + text('removed_custom'),
@@ -159,15 +197,35 @@ async function init(base: string): Promise<void> {
       // reguły Javy (spacje, przecinki, wielka litera, powtórzenia, nawiasy); w edytorze “…” i „…" to pary cudzysłowów
       javaMessages: json('javaMessages'),
       extraQuotePairs: true,
+      extensions: factories,
     });
-    // pierwsze sprawdzenie rozgrzewa kod (inaczej pierwszy akapit użytkownika trwa kilka razy dłużej)
-    engine.checkParagraphShown('Pierwsze zdanie, które rozgrzewa silnik.');
+    // pierwsze sprawdzenie rozgrzewa kod (inaczej pierwszy akapit użytkownika trwa kilka razy dłużej) i sprawdza
+    // rozszerzenia na prawdziwym akapicie
+    e.checkParagraphShown('Pierwsze zdanie, które rozgrzewa silnik.');
+    return e;
+  };
+  engine = null;
+  cache.clear();
+  try {
+    try {
+      engine = build(extensions.map((x) => x.factory));
+    } catch (e) {
+      if (extensions.length === 0) throw e;
+      // błąd w rozszerzeniu nie może wyłączyć korekty: silnik bez rozszerzeń
+      for (const x of extensions) post({ type: 'extensionFailed', url: x.url, stage: 'build', message: String((e as Error)?.message ?? e) });
+      extensions = [];
+      engine = build([]);
+    }
   } catch (e) {
     engine = null;
     post({ type: 'failed', stage: 'build', message: String((e as Error)?.message ?? e) });
     return;
   }
-  post({ type: 'ready', version: manifest.version, ms: { fetch: Math.round(t1 - t0), build: Math.round(performance.now() - t1) } });
+  post({
+    type: 'ready', version: manifest.version,
+    extensions: extensions.map(({ url, name, version }) => ({ url, ...(name !== undefined && { name }), ...(version !== undefined && { version }) })),
+    ms: { fetch: Math.round(t1 - t0), build: Math.round(performance.now() - t1) },
+  });
 }
 
 /**
@@ -225,10 +283,38 @@ function tryWord(entry: UserWord, form: string): boolean {
   return ud.accepts(form) || !e.speller.isMisspelled(form);
 }
 
+/**
+ * Odmiana wpisu do pokazania: wszystkie formy (także znane słownikowi — słownik projektu silnika dostaje tylko nieznane,
+ * zob. addEntry). Wpis trafia do osobnego, tymczasowego słownika.
+ */
+function inflect(w: UserWord): { word: string; model: string | null; auto: boolean; forms: Array<[string, string]> } {
+  const e = engine!;
+  const word = w.word.trim();
+  if (word.length === 0 || /\s/.test(word) || w.exact) return { word, model: null, auto: false, forms: word ? [[word, '']] : [] };
+  const known = e.speller !== null && !e.speller.isMisspelled(word);
+  const ud = e.createUserDictionary();
+  if (known && w.like === undefined && !ud.canInflectKnown(word)) return { word, model: null, auto: false, forms: [[word, '']] };
+  try {
+    const r = ud.add({ word, like: w.like });
+    return { word, model: r.model, auto: r.auto, forms: ud.entryForms(word) };
+  } catch {
+    return { word, model: null, auto: false, forms: [[word, '']] };
+  }
+}
+
+/** Kontekst akapitów z komunikatu `check` i przedrostek klucza pamięci wyników (ten sam tekst w innym kontekście
+ *  może dać inne trafienia). */
+function paragraphContext(raw: unknown): { context: ParagraphContext; key: string } {
+  const names = (raw as { names?: unknown } | null | undefined)?.names;
+  if (!Array.isArray(names) || names.length === 0) return { context: {}, key: '' };
+  const list = [...new Set(names.filter((n): n is string => typeof n === 'string'))].sort();
+  return { context: { names: new Set(list) }, key: list.join('\u0001') + '\u0000' };
+}
+
 scope.onmessage = ({ data: m }) => {
   if (m?.type === 'init') {
     cacheName = typeof m.cacheName === 'string' ? m.cacheName : null;
-    void init(String(m.base));
+    void init(String(m.base), extensionSpecs(m.extensions));
     return;
   }
   if (engine === null) {
@@ -237,11 +323,12 @@ scope.onmessage = ({ data: m }) => {
   }
   try {
     if (m.type === 'check') {
+      const { context, key } = paragraphContext(m.context);
       const results = (m.paragraphs as string[]).map((p) => {
-        const hit = cache.get(p);
+        const hit = cache.get(key + p);
         if (hit !== undefined) return hit;
-        const hits = p.trim().length === 0 ? [] : engine!.checkParagraphShown(p);
-        remember(p, hits);
+        const hits = p.trim().length === 0 ? [] : engine!.checkParagraphShown(p, context);
+        remember(key + p, hits);
         return hits;
       });
       post({ type: 'checked', id: m.id, results });
@@ -251,6 +338,8 @@ scope.onmessage = ({ data: m }) => {
       post({ type: 'userWordsSet', id: m.id, results: setUserWords(m.entries as UserWord[]) });
     } else if (m.type === 'tryWord') {
       post({ type: 'triedWord', id: m.id, accepted: tryWord(m.entry as UserWord, String(m.form)) });
+    } else if (m.type === 'inflect') {
+      post({ type: 'inflected', id: m.id, ...inflect(m.entry as UserWord) });
     }
   } catch (e) {
     // bez treści akapitu — sam rodzaj i komunikat błędu

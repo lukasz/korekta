@@ -12,6 +12,7 @@ import type { FullToken, JavaHit, JavaMessages, JavaSentence } from './javarules
 import type { DetailedHit, Hit } from './checker.ts';
 import { MessageRenderer } from './messages.ts';
 import { PolishSynthesizer } from './synth.ts';
+import type { EngineExtension, ExtensionFactory, ExtensionHost, ParagraphView } from './extension.ts';
 import { SentenceSplitter } from './sentences.ts';
 import { UserDictionary } from './userdict.ts';
 import type { NameModels } from './userdict.ts';
@@ -60,6 +61,8 @@ export interface EngineData {
    * albo oba znaki „…"). Domyślnie wyłączone — testy zgodności z LT; aplikacja włącza.
    */
   extraQuotePairs?: boolean;
+  /** Poza LT: rozszerzenia — własne reguły i podpowiedzi (src/extension.ts). Domyślnie żadne. */
+  extensions?: ExtensionFactory[];
 }
 
 /** Trafienie pisowni w akapicie: słowo (bez znaków ukrytych) i znacznik wielkiej litery dla podpowiedzi. */
@@ -100,6 +103,12 @@ export interface ShownHit {
 
 export const SPELLING_CATEGORY = 'TYPOS';
 
+/** Kontekst akapitu z reszty dokumentu (opcjonalny). */
+export interface ParagraphContext {
+  /** Słowa z wielkiej litery powtarzane w całym dokumencie — dla rozszerzeń (`ParagraphView.context`). */
+  names?: ReadonlySet<string>;
+}
+
 export class Engine {
   readonly tagger: Tagger;
   readonly disambiguator: Disambiguator;
@@ -109,6 +118,8 @@ export class Engine {
   readonly spellSuggester: SpellSuggester | null;
   /** Słownik analizy (polish.dict) — udostępniony, bo potrzebuje go słownik projektu. */
   readonly dictionary: Dictionary;
+  /** Synteza dla rozszerzeń (tworzona przy pierwszym użyciu). */
+  private extSynth: PolishSynthesizer | undefined;
   /** Słownik syntezy i lista tagów (gdy podano `synth`). */
   readonly synthDictionary: Dictionary | null;
   private readonly synthTags: string;
@@ -119,6 +130,7 @@ export class Engine {
   private readonly ruleMeta = new Map<string, { category: string; picky: boolean }>();
   private readonly javaMessages: JavaMessages | null;
   private readonly extraQuotePairs: boolean;
+  private readonly extensions: EngineExtension[];
   readonly timing = { tag: 0, disambiguate: 0, rules: 0, spell: 0 };
 
   constructor(d: EngineData) {
@@ -147,6 +159,15 @@ export class Engine {
     // po setTagger: tokenizer rozpoznaje złożenia z dywizem przez tager
     this.speller = d.spell ? new SpellChecker(d.spell, this.tagger, tokenize) : null;
     this.spellSuggester = d.spell && this.speller ? new SpellSuggester(new Suggester(d.spell.dict, d.spell.info), this.speller) : null;
+    const synthDict = this.synthDictionary;
+    const host: ExtensionHost = {
+      tagger: this.tagger, speller: this.speller, extraQuotePairs: this.extraQuotePairs,
+      synthesize: synthDict === null ? null : (lemma, pos, re) => {
+        this.extSynth ??= new PolishSynthesizer(synthDict, this.synthTags);
+        return this.extSynth.synthesizeRegexp({ lemma, pos }, re, true) ?? [];
+      },
+    };
+    this.extensions = (d.extensions ?? []).map((f) => f(host));
   }
 
   /**
@@ -266,6 +287,11 @@ export class Engine {
    * dane syntezy) i pisownia. To jest punkt wejścia dla edytora — nie potrzebuje niczego z LanguageToola.
    */
   checkParagraph(paragraph: string): ParagraphResult {
+    return this.paragraphPass(paragraph).result;
+  }
+
+  /** `checkParagraph` z tokenami zdań po ujednoznacznieniu (dla własnych reguł bez drugiej analizy). */
+  private paragraphPass(paragraph: string): { result: ParagraphResult; tokens: SToken[][] } {
     const sentences = this.splitSentences(paragraph);
     const grammar: (Hit | DetailedHit)[] = [];
     const spelling: SpellingHit[] = [];
@@ -293,15 +319,15 @@ export class Engine {
     const t2 = performance.now();
     const java = this.javaMessages !== null ? checkJavaRules(analyzed, this.javaMessages, { extraQuotePairs: this.extraQuotePairs }) : [];
     this.timing.rules += performance.now() - t2;
-    return { sentences, grammar, spelling, java };
+    return { result: { sentences, grammar, spelling, java }, tokens: analyzed.map((a) => a.tokens) };
   }
 
   /**
    * Akapit w postaci do pokazania w edytorze: trafienia reguł (z komunikatami) i pisowni po odsiewie nakładania
    * w kolejności i według zasad LT (src/overlap.ts). Wymaga danych syntezy (komunikaty) i pisowni.
    */
-  checkParagraphShown(paragraph: string): ShownHit[] {
-    const r = this.checkParagraph(paragraph);
+  checkParagraphShown(paragraph: string, context: ParagraphContext = {}): ShownHit[] {
+    const { result: r, tokens } = this.paragraphPass(paragraph);
     const starts: number[] = [];
     let off = 0;
     for (const s of r.sentences) { starts.push(off); off += s.length; }
@@ -311,6 +337,10 @@ export class Engine {
       return i;
     };
     const bySentence: ShownHit[][] = starts.map(() => []);
+    /** Tekst zdania (według podziału silnika) od jego początku do pozycji. */
+    const sentenceBefore = (pos: number) => paragraph.slice(starts[sentenceOf(pos)], pos);
+    const view: ParagraphView = { text: paragraph, sentences: r.sentences, starts, tokens, context, sentenceBefore };
+    const ext = this.extensions;
     const javaShown = (h: JavaHit): ShownHit =>
       ({ kind: 'grammar', id: h.id, sub: '', from: h.from, to: h.to, category: h.category, message: h.message,
         shortMessage: h.shortMessage, suggestions: h.suggestions });
@@ -319,6 +349,7 @@ export class Engine {
     const textLevel = r.java.filter((h) => h.textLevel).map(javaShown);
     for (const h of r.java) if (!h.textLevel) bySentence[h.sentence].push(javaShown(h));
     for (const h of r.spelling) {
+      if (!ext.every((x) => x.keepSpelling?.(h, view) ?? true)) continue;
       const hit: ShownHit = { kind: 'spelling', id: h.id, sub: '', from: h.from, to: h.to, category: SPELLING_CATEGORY,
         message: '', shortMessage: '', suggestions: [], word: h.word };
       if (h.sentenceStart) hit.sentenceStart = true;
@@ -327,12 +358,16 @@ export class Engine {
     for (const h of r.grammar) {
       const meta = this.ruleMeta.get(h.id + '#' + h.sub);
       const d = h as Partial<DetailedHit>;
+      if (!ext.every((x) => x.keepGrammar?.(h, view) ?? true)) continue;
+      let suggestions = d.suggestions ?? [];
+      for (const x of ext) if (x.grammarSuggestions) suggestions = x.grammarSuggestions({ id: h.id, from: h.from, to: h.to }, suggestions, view);
       bySentence[sentenceOf(h.from)].push({ kind: 'grammar', id: h.id, sub: h.sub, from: h.from, to: h.to,
-        category: meta?.category ?? '', message: d.message ?? '', shortMessage: d.shortMessage ?? '', suggestions: d.suggestions ?? [] });
+        category: meta?.category ?? '', message: d.message ?? '', shortMessage: d.shortMessage ?? '', suggestions });
     }
+    for (const x of ext) for (const h of x.hitsBeforeOverlap?.(view) ?? []) bySentence[sentenceOf(h.from)].push(h);
     const spellFirst = new Map<ShownHit, string | undefined>();
     const withPicky = (h: ShownHit) => Object.assign(h, { picky: this.ruleMeta.get(h.id + '#' + h.sub)?.picky ?? false });
-    return filterShown(bySentence.map((hs) => hs.map(withPicky)), {
+    const shown = filterShown(bySentence.map((hs) => hs.map(withPicky)), {
       text: paragraph,
       firstSuggestion: (h) => {
         if (h.kind === 'grammar') return h.suggestions[0];
@@ -340,6 +375,18 @@ export class Engine {
         return spellFirst.get(h);
       },
     }, textLevel.map(withPicky)).map(({ picky: _picky, ...h }) => h);
+    return this.freeSlotHits(shown, view);
+  }
+
+  /**
+   * Trafienia rozszerzeń po odsiewie nakładania (`hitsInFreeSlots`): tylko tam, gdzie nie ma innego podkreślenia,
+   * więc zachowanie reguł LT się nie zmienia.
+   */
+  private freeSlotHits(shown: ShownHit[], view: ParagraphView): ShownHit[] {
+    const extra: ShownHit[] = [];
+    const free = (from: number, to: number) => !shown.some((h) => h.from < to && h.to > from);
+    for (const x of this.extensions) for (const h of x.hitsInFreeSlots?.(view) ?? []) if (free(h.from, h.to)) extra.push(h);
+    return extra.length ? [...shown, ...extra].sort((a, b) => a.from - b.from) : shown;
   }
 
   /** Nowy, pusty słownik projektu/konta korzystający ze słownika syntezy silnika (wymaga `synth`). */
@@ -348,8 +395,24 @@ export class Engine {
     return new UserDictionary(this.synthDictionary, this.synthTags.split('\n'), this.dictionary, tokenize, this.nameModels);
   }
 
-  /** Podpowiedzi dla słowa zgłoszonego przez pisownię (z uwzględnieniem słownika projektu, jeśli podpięty). */
+  /** Podpowiedzi dla słowa zgłoszonego przez pisownię (z uwzględnieniem słownika projektu i rozszerzeń). */
   suggestSpelling(word: string, sentenceStart = false): string[] {
-    return this.spellSuggester ? this.spellSuggester.suggest(word, sentenceStart) : [];
+    let base = (): string[] => this.spellSuggester ? this.spellSuggester.suggest(word, sentenceStart) : [];
+    for (const x of this.extensions) {
+      if (!x.spellingSuggestions) continue;
+      const prev = base;
+      base = () => x.spellingSuggestions!(word, sentenceStart, prev);
+    }
+    return base();
+  }
+
+  /**
+   * Podpowiedzi pisowni dla zgłoszenia w akapicie: jak `suggestSpelling`, a rozszerzenia mogą je zmienić według
+   * kontekstu (`spellingSuggestionsAt`).
+   */
+  suggestSpellingAt(paragraph: string, from: number, word: string, sentenceStart = false): string[] {
+    let sugg = this.suggestSpelling(word, sentenceStart);
+    for (const x of this.extensions) if (x.spellingSuggestionsAt) sugg = x.spellingSuggestionsAt(paragraph, from, word, sentenceStart, sugg);
+    return sugg;
   }
 }
