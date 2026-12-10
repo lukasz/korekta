@@ -42,9 +42,15 @@ export class Checker {
   private readonly uni: UnifierConfig;
   prefilter = true;
   stats = { ruleRuns: 0, skipped: 0 };
+  /**
+   * Czy `check`/`checkDetailed` bez podanego `picky` puszczają reguły „picky”. Domyślnie jak `includePicky`; reguły
+   * picky pominięte w konstruktorze (`includePicky` = false) nie wrócą także przy `picky` = true w wywołaniu.
+   */
+  picky: boolean;
 
   constructor(loaded: { uni: UnifierConfig; rules: LoadedRule[] }, includeOff = false, includePicky = true) {
     this.uni = loaded.uni;
+    this.picky = includePicky;
     for (const lr of loaded.rules) {
       for (const rule of lr.rules) {
         if (rule.off && !includeOff) continue;
@@ -57,8 +63,8 @@ export class Checker {
   /** Generator komunikatów dla checkDetailed() (src/messages.ts: new MessageRenderer({ synth, tagger })). */
   messages: MessageRenderer | null = null;
 
-  /** Reguły, które mogą trafić w tym zdaniu (odsiew po wymaganym słowie/lemacie). */
-  private candidates(tokens: SToken[]): GrammarRule[] {
+  /** Reguły, które mogą trafić w tym zdaniu (odsiew po wymaganym słowie/lemacie; bez „picky”, gdy `picky` = false). */
+  private candidates(tokens: SToken[], picky: boolean): GrammarRule[] {
     const keys = new Set<string>();
     for (const t of tokens) {
       keys.add('t:' + t.text.toLowerCase());
@@ -69,6 +75,7 @@ export class Checker {
     }
     const out: GrammarRule[] = [];
     for (const e of this.entries) {
+      if (e.rule.picky && !picky) continue;
       if (this.prefilter && e.required !== null && !keys.has(e.required)) {
         this.stats.skipped++;
         continue;
@@ -79,9 +86,10 @@ export class Checker {
     return out;
   }
 
-  check(tokens: SToken[]): Hit[] {
+  /** @param picky reguły „picky” w tym wywołaniu (domyślnie pole `picky`) */
+  check(tokens: SToken[], picky = this.picky): Hit[] {
     const hits: Hit[] = [];
-    for (const rule of this.candidates(tokens)) {
+    for (const rule of this.candidates(tokens, picky)) {
       for (const m of matchRule(rule, tokens, this.uni)) hits.push({ id: rule.id, sub: rule.sub, from: m.from, to: m.to });
     }
     return hits;
@@ -94,12 +102,13 @@ export class Checker {
    * Reguły z suppress_misspelled mogą tu dać mniej trafień niż check(): LT nie tworzy trafienia, gdy żadna podpowiedź
    * nie przeszła przez tager.
    * @param text tekst zdania (pozycje tokenów są względem niego); bez niego odtwarzany z tokenów
+   * @param picky reguły „picky” w tym wywołaniu (domyślnie pole `picky`)
    */
-  checkDetailed(tokens: SToken[], text?: string): DetailedHit[] {
+  checkDetailed(tokens: SToken[], text?: string, picky = this.picky): DetailedHit[] {
     const r = this.messages;
     if (r === null) throw new Error('Checker.checkDetailed: brak generatora komunikatów (Checker.messages)');
     const hits: DetailedHit[] = [];
-    for (const rule of this.candidates(tokens)) {
+    for (const rule of this.candidates(tokens, picky)) {
       for (const m of matchRule(rule, tokens, this.uni, (raw, toks) => r.create(rule, raw, toks, text ?? null))) {
         const d = m.detail!;
         hits.push({ id: rule.id, sub: rule.sub, from: d.from, to: d.to, message: d.message, shortMessage: d.shortMessage, suggestions: d.suggestions });

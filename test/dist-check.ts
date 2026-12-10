@@ -170,6 +170,20 @@ send({ type: 'check', id: 53, paragraphs: [ctxText] });
 const withoutCtx = spellingOf(ctxText, (await next()).results[0]);
 check(withCtx.length === 0 && JSON.stringify(withoutCtx) === '["Ksyla"]',
   `kontekst akapitu w rozszerzeniu: z names [Ksyla] ${withCtx.join(', ') || 'nic'}, bez kontekstu ${withoutCtx.join(', ') || 'nic'}`);
+// od 0.4.0: rodzaj tekstu dochodzi do rozszerzenia także bez nazw; picky i kategorie w jednym sprawdzeniu; każde pole
+// kontekstu oddziela wyniki w pamięci wątku (ten sam tekst w innym kontekście liczony od nowa)
+send({ type: 'check', id: 54, paragraphs: [ctxText], context: { kind: 'bez-pisowni' } });
+const kindHits = spellingOf(ctxText, (await next()).results[0]);
+check(kindHits.length === 0, `rodzaj tekstu bez nazw w rozszerzeniu: ${kindHits.join(', ') || 'nic'} (bez kontekstu ${withoutCtx.join(', ')})`);
+const pickyText = 'Kliknął przycisk "Zapisz" i wyszedł.';
+const idsOf = async (id: number, context?: object) => {
+  send({ type: 'check', id, paragraphs: [pickyText], ...(context ? { context } : {}) });
+  return ((await next()).results[0] as { id: string }[]).map((h) => h.id);
+};
+const plainIds = await idsOf(55), pickyIds = await idsOf(56, { picky: true }), againIds = await idsOf(57);
+const typosIds = await idsOf(58, { picky: true, categories: ['TYPOS'] });
+check(!plainIds.includes('CUDZYSLOW_DRUKARSKI') && pickyIds.includes('CUDZYSLOW_DRUKARSKI') && JSON.stringify(againIds) === JSON.stringify(plainIds) && typosIds.length === 0,
+  `picky i kategorie w wątku: ${pickyIds.join(' ')}; bez ${plainIds.join(' ') || 'nic'}; potem znowu ${againIds.join(' ') || 'nic'}; tylko TYPOS ${typosIds.join(' ') || 'nic'}`);
 send({ type: 'init', base: BASE, extensions: [{ url: extUrl('brak.js') }, { url: extUrl('zle.js') }] });
 const startMsgs: any[] = [];
 for (let m = await next(); ; m = await next()) { startMsgs.push(m); if (m.type === 'ready' || m.type === 'failed') break; }

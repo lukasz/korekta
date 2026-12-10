@@ -12,9 +12,12 @@
  *                                                    niego (korekta podstawowa działa dalej)
  *   ← { type: 'ready', version, extensions: { url, name?, version? }[], ms: { fetch, build } }
  *                                                    albo  { type: 'failed', stage: 'load' | 'build', message }
- *   → { type: 'check', id, paragraphs: string[], context? }   context: { names?: string[] } — słowa z wielkiej litery
- *                                                    powtarzane w całym dokumencie (ParagraphContext, dla rozszerzeń);
- *                                                    dotyczy wszystkich akapitów tego wywołania
+ *   → { type: 'check', id, paragraphs: string[], context? }   context: { names?: string[], picky?: boolean,
+ *                                                    categories?: string[], kind?: string } (ParagraphContext): names —
+ *                                                    słowa z wielkiej litery powtarzane w całym dokumencie (dla
+ *                                                    rozszerzeń); od 0.4.0 picky — reguły „picky” w tym sprawdzeniu,
+ *                                                    categories — tylko trafienia tych kategorii, kind — rodzaj tekstu
+ *                                                    dla rozszerzeń; dotyczy wszystkich akapitów tego wywołania
  *   ← { type: 'checked', id, results: ShownHit[][] }    (pozycje liczone w akapicie; kolejność jak `paragraphs`)
  *   → { type: 'suggest', id, word, sentenceStart }
  *   ← { type: 'suggested', id, suggestions: string[] }
@@ -302,13 +305,23 @@ function inflect(w: UserWord): { word: string; model: string | null; auto: boole
   }
 }
 
+/** Lista napisów bez powtórzeń, posortowana (pusta, gdy pole nie jest listą). */
+function stringList(raw: unknown): string[] {
+  return Array.isArray(raw) ? [...new Set(raw.filter((n): n is string => typeof n === 'string'))].sort() : [];
+}
+
 /** Kontekst akapitów z komunikatu `check` i przedrostek klucza pamięci wyników (ten sam tekst w innym kontekście
- *  może dać inne trafienia). */
+ *  może dać inne trafienia — klucz obejmuje każde pole kontekstu). Bez kontekstu klucz jest pusty. */
 function paragraphContext(raw: unknown): { context: ParagraphContext; key: string } {
-  const names = (raw as { names?: unknown } | null | undefined)?.names;
-  if (!Array.isArray(names) || names.length === 0) return { context: {}, key: '' };
-  const list = [...new Set(names.filter((n): n is string => typeof n === 'string'))].sort();
-  return { context: { names: new Set(list) }, key: list.join('\u0001') + '\u0000' };
+  const r = (raw ?? {}) as { names?: unknown; picky?: unknown; categories?: unknown; kind?: unknown };
+  const context: ParagraphContext = {};
+  const key: string[] = [];
+  const names = stringList(r.names);
+  if (names.length > 0) { context.names = new Set(names); key.push('n' + names.join('\u0001')); }
+  if (typeof r.picky === 'boolean') { context.picky = r.picky; key.push('p' + (r.picky ? 1 : 0)); }
+  if (Array.isArray(r.categories)) { context.categories = stringList(r.categories); key.push('c' + context.categories.join('\u0001')); }
+  if (typeof r.kind === 'string') { context.kind = r.kind; key.push('k' + r.kind); }
+  return { context, key: key.length ? key.join('\u0002') + '\u0000' : '' };
 }
 
 scope.onmessage = ({ data: m }) => {

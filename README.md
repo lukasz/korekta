@@ -81,6 +81,10 @@ w miejsce dostarczonego.
 
 ## Zmiany
 
+- **0.4.0** — ustawienia jednego sprawdzenia (`ParagraphContext`, w wątku `check` z `context`): `picky` — reguły
+  „picky” w tym sprawdzeniu, `categories` — tylko trafienia wybranych kategorii (także reguły Javy, pisownia
+  i trafienia rozszerzeń; odsiew przed nakładaniem), `kind` — rodzaj tekstu dla rozszerzeń. Bez tych pól wynik jak
+  w 0.3.0. Pamięć wyników wątku rozróżnia każde pole kontekstu.
 - **0.2.0** — frazy w regułach XML (20 reguł przecinkowych więcej, m.in. „poza tym”, przecinek przed „a”, „zamiast”);
   sześć reguł napisanych w Javie (spacje, przecinki i nawiasy, wielka litera na początku zdania, powtórzone słowa,
   niesparowane nawiasy i cudzysłowy) z opcją `extraQuotePairs` (“…” i „…" jako pary); słowo dodane do słownika projektu, które słownik zna

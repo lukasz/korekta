@@ -44,7 +44,10 @@ export interface EngineData {
    * akcja add bez duplikatów) albo '6.8' (wydanie sprzed reformy).
    */
   ltVersion: '6.8' | '6.9';
-  /** Reguły „picky” (styl, typografia), których LT domyślnie nie pokazuje. Domyślnie wyłączone. */
+  /**
+   * Reguły „picky” (styl, typografia), których LT domyślnie nie pokazuje. Domyślnie wyłączone. To ustawienie
+   * domyślne: `checkParagraphShown` może je zmienić dla jednego sprawdzenia (`ParagraphContext.picky`).
+   */
   picky?: boolean;
   /** nie_compar_exceptions.txt (tylko 6.9) */
   negationExceptions?: string;
@@ -103,10 +106,26 @@ export interface ShownHit {
 
 export const SPELLING_CATEGORY = 'TYPOS';
 
-/** Kontekst akapitu z reszty dokumentu (opcjonalny). */
+/**
+ * Kontekst sprawdzenia akapitu (opcjonalny): dane z reszty dokumentu i ustawienia tego sprawdzenia. Każde pole
+ * opcjonalne; brak pola = zachowanie jak bez kontekstu.
+ */
 export interface ParagraphContext {
   /** Słowa z wielkiej litery powtarzane w całym dokumencie — dla rozszerzeń (`ParagraphView.context`). */
   names?: ReadonlySet<string>;
+  /** Reguły „picky” w tym sprawdzeniu (od 0.4.0); brak = jak `EngineData.picky`. */
+  picky?: boolean;
+  /**
+   * Tylko trafienia tych kategorii (od 0.4.0), np. sama pisownia: `[SPELLING_CATEGORY, 'SPELLING']`. Dotyczy reguł
+   * LT, reguł Javy, pisowni i trafień rozszerzeń; odsiew przed rozstrzyganiem nakładania, więc pominięte trafienie
+   * nie zasłania innych. Brak = wszystkie kategorie.
+   */
+  categories?: readonly string[];
+  /**
+   * Rodzaj tekstu (od 0.4.0) — dowolna etykieta aplikacji, np. 'prose' albo 'poetry'. Silnik jej nie interpretuje;
+   * czytają ją rozszerzenia (`ParagraphView.context.kind`).
+   */
+  kind?: string;
 }
 
 export class Engine {
@@ -143,7 +162,9 @@ export class Engine {
     setTagger(this.tagger);
     this.disambiguator = new Disambiguator(d.disambiguation, d.multiwords);
     this.disambiguator.addDedupe = v69;
-    this.checker = new Checker(loadGrammar(d.grammar), false, d.picky ?? false);
+    // reguły picky wczytane zawsze; domyślnie wyłączone, sprawdzenie może je włączyć (ParagraphContext.picky)
+    this.checker = new Checker(loadGrammar(d.grammar), false, true);
+    this.checker.picky = d.picky ?? false;
     for (const r of d.grammar.rules as Array<{ id: string; sub: string; cat?: string; picky?: boolean }>) {
       this.ruleMeta.set(r.id + '#' + r.sub, { category: r.cat ?? '', picky: !!r.picky });
     }
@@ -290,8 +311,11 @@ export class Engine {
     return this.paragraphPass(paragraph).result;
   }
 
-  /** `checkParagraph` z tokenami zdań po ujednoznacznieniu (dla własnych reguł bez drugiej analizy). */
-  private paragraphPass(paragraph: string): { result: ParagraphResult; tokens: SToken[][] } {
+  /**
+   * `checkParagraph` z tokenami zdań po ujednoznacznieniu (dla własnych reguł bez drugiej analizy).
+   * @param picky reguły „picky” w tym przebiegu (domyślnie jak `EngineData.picky`)
+   */
+  private paragraphPass(paragraph: string, picky = this.checker.picky): { result: ParagraphResult; tokens: SToken[][] } {
     const sentences = this.splitSentences(paragraph);
     const grammar: (Hit | DetailedHit)[] = [];
     const spelling: SpellingHit[] = [];
@@ -302,7 +326,7 @@ export class Engine {
       const { full, tokens: toks } = this.analyzeFull(s, i === sentences.length - 1);
       analyzed.push({ text: s, full, tokens: toks });
       const t0 = performance.now();
-      const hs = detailed ? this.checker.checkDetailed(toks, s) : this.checker.check(toks);
+      const hs = detailed ? this.checker.checkDetailed(toks, s, picky) : this.checker.check(toks, picky);
       for (const h of hs) grammar.push({ ...h, from: h.from + off, to: h.to + off });
       const t1 = performance.now();
       if (this.speller) {
@@ -327,7 +351,10 @@ export class Engine {
    * w kolejności i według zasad LT (src/overlap.ts). Wymaga danych syntezy (komunikaty) i pisowni.
    */
   checkParagraphShown(paragraph: string, context: ParagraphContext = {}): ShownHit[] {
-    const { result: r, tokens } = this.paragraphPass(paragraph);
+    const { result: r, tokens } = this.paragraphPass(paragraph, context.picky ?? this.checker.picky);
+    const categories = context.categories !== undefined ? new Set(context.categories) : null;
+    /** Kategoria pokazywana w tym sprawdzeniu (`ParagraphContext.categories`). */
+    const allowed = (category: string) => categories === null || categories.has(category);
     const starts: number[] = [];
     let off = 0;
     for (const s of r.sentences) { starts.push(off); off += s.length; }
@@ -346,9 +373,9 @@ export class Engine {
         shortMessage: h.shortMessage, suggestions: h.suggestions });
     // LT (TextCheckCallable): najpierw trafienia reguł tekstu, potem zdanie po zdaniu reguły w kolejności z
     // getRelevantRules — reguły Javy (przecinki, powtórzenia, pisownia), na końcu reguły XML
-    const textLevel = r.java.filter((h) => h.textLevel).map(javaShown);
-    for (const h of r.java) if (!h.textLevel) bySentence[h.sentence].push(javaShown(h));
-    for (const h of r.spelling) {
+    const textLevel = r.java.filter((h) => h.textLevel && allowed(h.category)).map(javaShown);
+    for (const h of r.java) if (!h.textLevel && allowed(h.category)) bySentence[h.sentence].push(javaShown(h));
+    for (const h of allowed(SPELLING_CATEGORY) ? r.spelling : []) {
       if (!ext.every((x) => x.keepSpelling?.(h, view) ?? true)) continue;
       const hit: ShownHit = { kind: 'spelling', id: h.id, sub: '', from: h.from, to: h.to, category: SPELLING_CATEGORY,
         message: '', shortMessage: '', suggestions: [], word: h.word };
@@ -358,13 +385,14 @@ export class Engine {
     for (const h of r.grammar) {
       const meta = this.ruleMeta.get(h.id + '#' + h.sub);
       const d = h as Partial<DetailedHit>;
+      if (!allowed(meta?.category ?? '')) continue;
       if (!ext.every((x) => x.keepGrammar?.(h, view) ?? true)) continue;
       let suggestions = d.suggestions ?? [];
       for (const x of ext) if (x.grammarSuggestions) suggestions = x.grammarSuggestions({ id: h.id, from: h.from, to: h.to }, suggestions, view);
       bySentence[sentenceOf(h.from)].push({ kind: 'grammar', id: h.id, sub: h.sub, from: h.from, to: h.to,
         category: meta?.category ?? '', message: d.message ?? '', shortMessage: d.shortMessage ?? '', suggestions });
     }
-    for (const x of ext) for (const h of x.hitsBeforeOverlap?.(view) ?? []) bySentence[sentenceOf(h.from)].push(h);
+    for (const x of ext) for (const h of x.hitsBeforeOverlap?.(view) ?? []) if (allowed(h.category)) bySentence[sentenceOf(h.from)].push(h);
     const spellFirst = new Map<ShownHit, string | undefined>();
     const withPicky = (h: ShownHit) => Object.assign(h, { picky: this.ruleMeta.get(h.id + '#' + h.sub)?.picky ?? false });
     const shown = filterShown(bySentence.map((hs) => hs.map(withPicky)), {
@@ -375,17 +403,19 @@ export class Engine {
         return spellFirst.get(h);
       },
     }, textLevel.map(withPicky)).map(({ picky: _picky, ...h }) => h);
-    return this.freeSlotHits(shown, view);
+    return this.freeSlotHits(shown, view, allowed);
   }
 
   /**
    * Trafienia rozszerzeń po odsiewie nakładania (`hitsInFreeSlots`): tylko tam, gdzie nie ma innego podkreślenia,
    * więc zachowanie reguł LT się nie zmienia.
    */
-  private freeSlotHits(shown: ShownHit[], view: ParagraphView): ShownHit[] {
+  private freeSlotHits(shown: ShownHit[], view: ParagraphView, allowed: (category: string) => boolean): ShownHit[] {
     const extra: ShownHit[] = [];
     const free = (from: number, to: number) => !shown.some((h) => h.from < to && h.to > from);
-    for (const x of this.extensions) for (const h of x.hitsInFreeSlots?.(view) ?? []) if (free(h.from, h.to)) extra.push(h);
+    for (const x of this.extensions) {
+      for (const h of x.hitsInFreeSlots?.(view) ?? []) if (allowed(h.category) && free(h.from, h.to)) extra.push(h);
+    }
     return extra.length ? [...shown, ...extra].sort((a, b) => a.from - b.from) : shown;
   }
 

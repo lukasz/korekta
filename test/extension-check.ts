@@ -4,7 +4,7 @@
 // Użycie: npm run compile && node test/extension-check.ts
 import { nodeEngine } from './node-engine.ts';
 import type { ExtensionFactory, ExtensionHost, ParagraphView } from '../src/extension.ts';
-import type { ShownHit } from '../src/pipeline.ts';
+import type { ParagraphContext, ShownHit } from '../src/pipeline.ts';
 
 let bad = false;
 const check = (ok: boolean, what: string) => { console.log(`${ok ? 'OK ' : 'BŁĄD'} ${what}`); if (!ok) bad = true; };
@@ -74,6 +74,39 @@ const ids = (e: typeof lt, p: string) => e.checkParagraphShown(p).map((h) => h.i
   const v = view as ParagraphView | null;
   check(v !== null && v.sentences.join('') === p && v.tokens.length === v.sentences.length && v.starts[0] === 0 && v.sentenceBefore(8) === 'Wczoraj ',
     'ParagraphView: zdania, początki, tokeny i tekst zdania przed pozycją');
+}
+// ustawienia jednego sprawdzenia (ParagraphContext, od 0.4.0): reguły „picky”, kategorie, rodzaj tekstu
+{
+  const p = 'kliknął przycisk "Zapisz" i wyszedł bez słowa';
+  const of = (e: typeof lt, c?: ParagraphContext) => e.checkParagraphShown(p, c).map((h) => h.id);
+  const plain = of(lt), picky = of(lt, { picky: true }), after = of(lt);
+  check(!plain.includes('CUDZYSLOW_DRUKARSKI') && picky.includes('CUDZYSLOW_DRUKARSKI') && picky.includes('BRAK_KROPKI') && JSON.stringify(after) === JSON.stringify(plain),
+    `picky w sprawdzeniu: ${p} → ${picky.join(' ')}; bez ${plain.join(' ')}; potem znowu ${after.join(' ')}`);
+  const pk = nodeEngine(true, true);
+  check(of(pk).includes('CUDZYSLOW_DRUKARSKI') && !of(pk, { picky: false }).includes('CUDZYSLOW_DRUKARSKI'),
+    'picky: false w sprawdzeniu wyłącza reguły „picky” silnika zbudowanego z picky');
+}
+{
+  const spellingOnly = ['TYPOS', 'SPELLING'];
+  const q = 'Napewno przyjdę jutro - powiedziała cicho.';
+  const all = ids(lt, q), only = lt.checkParagraphShown(q, { categories: spellingOnly }).map((h) => h.id).join(' ');
+  check(all.includes('DYWIZ') && only === 'MORFOLOGIK_RULE_PL_PL', `kategorie (reguły XML i pisownia): ${q} → ${only}; wszystkie ${all}`);
+  const r = 'kliknął i wyszedł';
+  check(ids(lt, r).includes('UPPERCASE_SENTENCE_START') && lt.checkParagraphShown(r, { categories: spellingOnly }).length === 0,
+    `kategorie (reguły Javy): ${r} → nic; wszystkie ${ids(lt, r)}`);
+  // trafienia rozszerzeń też; pominięta pisownia nie zajmuje miejsca trafieniu w wolnym miejscu
+  const s = 'Wczoraj przyszedł Kowalski i powiedział sie zaraz.';
+  const typos = ext.checkParagraphShown(s, { categories: ['TYPOS'] }).map((h) => h.id).join(' ');
+  const test = ext.checkParagraphShown(s, { categories: ['TEST'] }).map((h) => h.id).join(' ');
+  check(typos === 'MORFOLOGIK_RULE_PL_PL' && test === 'TEST_PRZED TEST_WOLNE TEST_ZAJETE',
+    `kategorie (rozszerzenia): TYPOS → ${typos}; TEST → ${test}`);
+}
+{
+  ext.checkParagraphShown('Wczoraj padało.', { kind: 'poezja-test' });
+  const k1 = (view as ParagraphView | null)?.context.kind;
+  ext.checkParagraphShown('Wczoraj padało.');
+  const k2 = (view as ParagraphView | null)?.context.kind;
+  check(k1 === 'poezja-test' && k2 === undefined, `rodzaj tekstu w ParagraphView.context: ${k1}, bez kontekstu ${k2}`);
 }
 // dwa rozszerzenia: wynik jednego jest wejściem następnego
 {
