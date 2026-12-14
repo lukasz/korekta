@@ -81,7 +81,8 @@ send({ type: 'userWords', id: 30, entries: [] });
 await next();
 send({ type: 'check', id: 31, paragraphs: kwParas });
 const kwBefore = (await next()).results;
-// tylko imiona i nazwy o stałym temacie: „Orzeł” (orzeł → orła) i „talizman” (małą literą) bez nowych form
+// nazwa równa rzeczownikowi: formy osobowe na jego własnym temacie — „Most” dostaje nowe, formy „Orła” („Orłowie”)
+// pisownia już zna, więc nowych nie ma (i nie ma błędnych z cudzej odmiany: „Orzła”); „talizman” (małą literą) bez form
 send({ type: 'userWords', id: 32, entries: [{ word: 'Kwarcyt' }, { word: 'Las' }, { word: 'Most' }, { word: 'Orzeł' }, { word: 'talizman' }] });
 const kwSet = await next();
 send({ type: 'check', id: 33, paragraphs: kwParas });
@@ -92,7 +93,7 @@ const formsOf = (w: string) => kwSet.results?.find((r: any) => r.word === w)?.fo
 check(spellW(kwBefore[0]).includes('Kwarcyta') && spellW(kwAfter[0]).length === 0 && formsOf('Kwarcyt') > 0,
   `znane słowo w innym znaczeniu („Kwarcyt”): pisownia ${spellW(kwBefore[0]).join(', ') || 'nic'} → ${spellW(kwAfter[0]).join(', ') || 'nic'}, nowe formy: ${formsOf('Kwarcyt')}`);
 check(formsOf('Orzeł') === 0 && formsOf('talizman') === 0 && formsOf('Most') > 0,
-  `bez form przez analogię: Orzeł ${formsOf('Orzeł')}, talizman ${formsOf('talizman')}; Most ${formsOf('Most')}`);
+  `nowe formy tylko nieznane pisowni i tylko dla nazw: Orzeł ${formsOf('Orzeł')}, talizman ${formsOf('talizman')}; Most ${formsOf('Most')}`);
 check(grammarK(kwAfter).includes('RAZ_WRAZ') && grammarK(kwBefore) === grammarK(kwAfter), `…a reguły gramatyczne bez zmian (${grammarK(kwAfter)})`);
 
 // tryWord: czy sam wpis sprawi, że pisownia przyjmie daną formę — bez zmiany słownika projektu silnika
@@ -117,6 +118,14 @@ send({ type: 'check', id: 8, paragraphs: [named] });
 const namedHits = (await next()).results[0].filter((h: any) => h.kind === 'spelling').map((h: any) => named.slice(h.from, h.to));
 check(namedHits.length === 0, `odmiana nazw bez wzorca: ${auto.results.map((r: any) => `${r.word}~${r.model}`).join(', ')}; podkreślone: ${namedHits.join(', ') || 'nic'}`);
 
+// nazwa podana w dopełniaczu liczby mnogiej („Lud Miralitów”) i nazwisko równe rzeczownikowi („Kamień”)
+send({ type: 'userWords', id: 9, entries: [{ word: 'Lud' }, { word: 'Miralitów' }, { word: 'Kamień' }] });
+const groups = await next();
+const grouped = 'Dom Kamieniów stał pusty, a z Miralitami nikt nie rozmawiał, nawet z jednym Miralitamy.';
+send({ type: 'check', id: 10, paragraphs: [grouped] });
+const groupedHits = (await next()).results[0].filter((h: any) => h.kind === 'spelling').map((h: any) => grouped.slice(h.from, h.to));
+check(JSON.stringify(groupedHits) === '["Miralitamy"]', `nazwa grupy i nazwisko rodziny: ${groups.results.map((r: any) => `${r.word} +${r.forms}`).join(', ')}; podkreślone: ${groupedHits.join(', ') || 'nic'}`);
+
 // zła odpowiedź z pamięci podręcznej (adres z wersją, zapamiętany przed wdrożeniem): ponowienie z pominięciem pamięci
 staleOnly = 'data/grammar.gz';
 send({ type: 'init', base: BASE });
@@ -135,7 +144,7 @@ decodedByServer = null;
 // inflect: odmiana wpisu do pokazania (wszystkie formy, także znane słownikowi), bez zmiany słownika projektu silnika
 const spellingOf = (p: string, hs: any[]) => hs.filter((h) => h.kind === 'spelling').map((h) => p.slice(h.from, h.to));
 const inflected: Record<string, any> = {};
-for (const entry of [{ word: 'Borowit', like: 'Hipolit' }, { word: 'Kwarcyt' }, { word: 'Ksyl', exact: true }, { word: 'Lorem ipsum' }, { word: 'Orzeł' }, { word: 'Borowit' }]) {
+for (const entry of [{ word: 'Borowit', like: 'Hipolit' }, { word: 'Kwarcyt' }, { word: 'Ksyl', exact: true }, { word: 'Lorem ipsum' }, { word: 'Orzeł' }, { word: 'Pole' }, { word: 'Borowit' }, { word: 'Miralitów' }]) {
   send({ type: 'inflect', id: 45, entry });
   const r = await next();
   inflected[`${entry.word}${'like' in entry ? '~' + entry.like : ''}`] = r;
@@ -148,8 +157,12 @@ check(inflected['Borowit~Hipolit']?.type === 'inflected' && inflected['Borowit~H
 check(inflected['Borowit']?.auto === true && inflected['Borowit'].model !== null, `odmiana z wzorcem dobranym automatycznie: Borowit ~ ${inflected['Borowit']?.model}`);
 check(has('Kwarcyt', 'Kwarcyt', 'sg:nom') && has('Kwarcyt', 'Kwarcyta', 'sg:gen') && has('Kwarcyt', 'Kwarcytowi', 'sg:dat'),
   `odmiana słowa znanego w innym znaczeniu: Kwarcyt → ${fs('Kwarcyt').length} form, także znane („Kwarcyt”)`);
-check(JSON.stringify(fs('Ksyl')) === '[["Ksyl",""]]' && JSON.stringify(fs('Lorem ipsum')) === '[["Lorem ipsum",""]]' && JSON.stringify(fs('Orzeł')) === '[["Orzeł",""]]',
-  'bez odmiany: forma dokładna, fraza, słowo znane o zmiennym temacie (Orzeł)');
+check(JSON.stringify(fs('Ksyl')) === '[["Ksyl",""]]' && JSON.stringify(fs('Lorem ipsum')) === '[["Lorem ipsum",""]]' && JSON.stringify(fs('Pole')) === '[["Pole",""]]',
+  'bez odmiany: forma dokładna, fraza, słowo znane bez form osobowych (Pole)');
+check(has('Orzeł', 'Orła', 'sg:gen') && has('Orzeł', 'Orłowie', 'pl:nom') && !fs('Orzeł').some(([f]) => f === 'Orzła'),
+  `odmiana nazwy równej rzeczownikowi o zmiennym temacie: Orzeł → ${fs('Orzeł').length} form na temacie ze słownika („Orła”, „Orłowie”)`);
+check(has('Miralitów', 'Miralitami', 'pl:inst') && has('Miralitów', 'Miralitów', 'pl:gen') && has('Miralitów', 'Miralitowa', 'sg:gen'),
+  `odmiana nazwy w dopełniaczu liczby mnogiej: Miralitów → ${fs('Miralitów').length} form (grupa „Miralitami” i nazwa miejscowa „Miralitowa”)`);
 const extText = 'Spojrzał na Borowita.';
 send({ type: 'check', id: 46, paragraphs: [extText] });
 check(JSON.stringify(spellingOf(extText, (await next()).results[0])) === '["Borowita"]', 'po inflect słownik projektu silnika bez zmian');

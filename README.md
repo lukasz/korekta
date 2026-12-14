@@ -81,6 +81,12 @@ w miejsce dostarczonego.
 
 ## Zmiany
 
+- **0.4.1** — słownik projektu, nazwy. Słowo, które pisownia zna jako rzeczownik pospolity („Kamień” — nazwisko),
+  odmienia się na własnym temacie z końcówkami nazwy osoby („Kamieniowie”, „Kamieniów”; „Kwarcyta”, „Sitkę” jak
+  dotąd), a nie przez analogię do nazw o tej samej końcówce — po dodaniu nazwy „Głębia” pisownia nie przyjmuje już
+  „Głębii”. Nazwa podana w dopełniaczu liczby mnogiej („Lud Miralitów”, „Ród Wilkomirskich”) wnosi także formy
+  swojej podstawy („Miralitom”, „Miralitami”, „Wilkomirscy”). Decyzja w jednym miejscu
+  (`UserDictionary.addEntry`); protokół wątku bez zmian.
 - **0.4.0** — ustawienia jednego sprawdzenia (`ParagraphContext`, w wątku `check` z `context`): `picky` — reguły
   „picky” w tym sprawdzeniu, `categories` — tylko trafienia wybranych kategorii (także reguły Javy, pisownia
   i trafienia rozszerzeń; odsiew przed nakładaniem), `kind` — rodzaj tekstu dla rozszerzeń. Bez tych pól wynik jak

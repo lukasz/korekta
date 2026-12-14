@@ -28,7 +28,7 @@
  *   ← { type: 'triedWord', id, accepted: boolean }      (słownik projektu silnika się nie zmienia)
  *   → { type: 'inflect', id, entry: UserWord }          odmiana wpisu do pokazania (np. w słowniku aplikacji)
  *   ← { type: 'inflected', id, word, model, auto, forms: [forma, tag][] }   model: wzorzec odmiany albo null (forma
- *                                                    dokładna, fraza, słowo znane bez odmiany przez analogię); tag pusty
+ *                                                    dokładna, fraza, słowo znane bez form osobowych); tag pusty
  *                                                    = forma bez odczytań; słownik projektu silnika się nie zmienia
  *   ← { type: 'failed', stage: 'check' | 'suggest' | 'userWords' | 'tryWord' | 'inflect', id, message }
  *
@@ -231,31 +231,29 @@ async function init(base: string, specs: ExtensionSpec[]): Promise<void> {
   });
 }
 
+/** Czy pisownia modułu zna formę (sam słownik główny — słownik projektu działa dopiero w SpellChecker.check). */
+function knownToSpeller(form: string): boolean {
+  const e = engine!;
+  return e.speller !== null && !e.speller.isMisspelled(form);
+}
+
 /**
- * Dodaje wpis do słownika. „Znane pisowni” = SpellChecker.isMisspelled, który patrzy tylko na słowniki modułu
- * (słownik projektu działa dopiero w SpellChecker.check przez `accept`), więc wynik nie zależy od poprzedniego wpisu.
+ * Dodaje wpis do słownika. O tym, jakie formy wnosi słowo (także takie, które pisownia już zna: „Kwarcyt” — imię,
+ * a słownik zna skałę „kwarcyt”; „Las” z „Czarny Las”), decyduje UserDictionary.addEntry. forms 0 = nic nowego.
  */
 function addEntry(ud: UserDictionary, w: UserWord): { word: string; model: string | null; forms: number } | null {
-  const e = engine!;
-  const unknown = (f: string) => e.speller === null || e.speller.isMisspelled(f);
   const word = w.word.trim();
   if (word.length === 0) return null;
   if (/\s/.test(word)) {
     ud.addPhrase(word);
     return { word, model: null, forms: 1 };
   }
-  // Słowo, które pisownia już przyjmuje („Kwarcyt” — imię, a słownik zna skałę „kwarcyt”; „Las” z „Czarny Las”):
-  // odmiana tak, ale do słownika projektu trafiają tylko formy nieznane („Kwarcyta”). Formy znane zostają przy
-  // odczytaniach ze słownika — wpis by je zastąpił, zubożył i zmylił reguły gramatyczne. forms 0 = nic nowego.
-  // Tylko imiona i nazwy o stałym temacie (UserDictionary.canInflectKnown) — inaczej analogia dałaby formy błędne.
-  const known = !w.exact && !unknown(word);
-  if (known && w.like === undefined && !ud.canInflectKnown(word)) return { word, model: null, forms: 0 };
   try {
-    const r = ud.add({ word, like: w.like, exact: w.exact, keep: known ? unknown : undefined });
+    const r = ud.addEntry({ word, like: w.like, exact: w.exact }, knownToSpeller);
     return { word, model: r.model, forms: r.forms };
   } catch {
     // wzorzec spoza słownika itp. — słowo zostaje przynajmniej w tej formie (znane — bez zmian)
-    const r = known ? { forms: 0 } : ud.add({ word, exact: true });
+    const r = !w.exact && knownToSpeller(word) ? { forms: 0 } : ud.add({ word, exact: true });
     return { word, model: null, forms: r.forms };
   }
 }
@@ -294,11 +292,9 @@ function inflect(w: UserWord): { word: string; model: string | null; auto: boole
   const e = engine!;
   const word = w.word.trim();
   if (word.length === 0 || /\s/.test(word) || w.exact) return { word, model: null, auto: false, forms: word ? [[word, '']] : [] };
-  const known = e.speller !== null && !e.speller.isMisspelled(word);
   const ud = e.createUserDictionary();
-  if (known && w.like === undefined && !ud.canInflectKnown(word)) return { word, model: null, auto: false, forms: [[word, '']] };
   try {
-    const r = ud.add({ word, like: w.like });
+    const r = ud.addEntry({ word, like: w.like }, knownToSpeller, true);
     return { word, model: r.model, auto: r.auto, forms: ud.entryForms(word) };
   } catch {
     return { word, model: null, auto: false, forms: [[word, '']] };

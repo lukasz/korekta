@@ -10,6 +10,12 @@
  *
  * Wzorzec odmiany: podany przez autora (`like`) albo dobrany automatycznie, gdy koniec słowa sam jest lematem
  * w słowniku („Gwiazdosieć” → „sieć”, „odfuknąć” → „fuknąć”). Zmiany działają od razu, bez przebudowy silnika.
+ *
+ * Nazwy (słowa pisane wielką literą) mają dwa przypadki szczególne — oba rozstrzyga `addEntry`:
+ *  - nazwa równa słowu ze słownika („Kamień” — nazwisko, „kamień” — słowo pospolite): formy osobowe na temacie
+ *    tego słowa („Kamieniowie”, „Kamieniów”), zob. `personalForms`;
+ *  - nazwa podana w dopełniaczu liczby mnogiej („Lud Miralitów”): odmiana podstawy („Miralit”: „Miralitom”,
+ *    „Miralitami”), zob. `genitivePluralForms`.
  */
 import type { Dictionary } from './fsa.ts';
 import { findByCase } from './spell.ts';
@@ -65,6 +71,8 @@ export class UserDictionary {
   private readonly byEntry = new Map<string, string[]>();
   /** forma → wpisy, które ją wniosły (forma znika dopiero, gdy nie zostanie żaden) */
   private readonly owners = new Map<string, Set<string>>();
+  /** odczytanie → wpisy, które je wniosły (lemat odczytania bywa inny niż wpis: „Miralitów” wnosi formy „Miralit”) */
+  private readonly readers = new WeakMap<Reading, Set<string>>();
   readonly phrases = new Map<string, string[][]>();
 
   /**
@@ -89,30 +97,150 @@ export class UserDictionary {
     return this.byEntry.size;
   }
 
-  /** Wszystkie formy wzorca: [forma, tag]. */
-  paradigm(lemma: string, only?: string): Array<[string, string]> {
-    const out: Array<[string, string]> = [];
-    for (const tag of this.tags) {
-      if (only !== undefined && !tag.includes(only)) continue;
-      for (const r of this.synth.lookup(lemma + '|' + tag)) out.push([r.stem, tag]);
+  /** odmiany już policzone („lemat|filtr”): wzorce powtarzają się między wpisami, a jedna odmiana to przejście po wszystkich tagach */
+  private readonly paradigms = new Map<string, ReadonlyArray<[string, string]>>();
+
+  /** Wszystkie formy wzorca: [forma, tag]. Wynik jest wspólny dla kolejnych wywołań — nie zmieniać. */
+  paradigm(lemma: string, only?: string): ReadonlyArray<[string, string]> {
+    const key = lemma + '|' + (only ?? '');
+    let out = this.paradigms.get(key);
+    if (out === undefined) {
+      const forms: Array<[string, string]> = [];
+      for (const tag of this.tags) {
+        if (only !== undefined && !tag.includes(only)) continue;
+        for (const r of this.synth.lookup(lemma + '|' + tag)) forms.push([r.stem, tag]);
+      }
+      this.paradigms.set(key, (out = forms));
     }
     return out;
   }
 
   /**
-   * Czy słowo znane słownikowi można odmieniać przez analogię jak imię: pisane wielką literą (imię albo nazwa —
-   * słowo pospolite pisane małą literą odmienia się po swojemu, a cudza odmiana przepuściłaby jego literówki:
-   * „talizmana” zamiast „talizmanu”) i o stałym temacie w słowniku — każda forma dopełniacza zaczyna się od słowa
-   * bez ostatniej litery („kwarcyt” → „kwarcytu”, „mgła” → „mgły”). Słowo z wymianą w temacie („orzeł” → „orła”,
-   * „sokół” → „sokoła”) dałoby przez analogię formy błędne („Orzła”), więc zostaje bez wpisu.
+   * Odmiana nazwy równej rzeczownikowi ze słownika („Koń” — nazwisko, „koń” — słowo pospolite): [forma, tag].
+   * Idzie na temacie samego rzeczownika, wziętym z jego dopełniacza („konia” → „Koni-”, „orła” → „Orł-”), więc
+   * wymiana w temacie wychodzi tak jak w słowniku. Zwraca formy, którymi nazwa osoby różni się od słowa
+   * pospolitego, a z `full` (odmiana do pokazania) także formy liczby pojedynczej samego rzeczownika:
+   *  - liczba mnoga rodziny: „Koniowie”, „Koniów”, „Koniom”, „Koniami”, „Koniach” (słowo pospolite: „konie”,
+   *    „koni”, „końmi”);
+   *  - rzeczownik męski na spółgłoskę: dopełniacz i biernik na -a („Kwarcyta”, „Mroza” przy „kwarcytu”, „mrozu”)
+   *    i celownik na -owi; gdy temat jest miękki tylko w odmianie („żuraw” → „żurawia”), także wariant twardy, bo
+   *    takie nazwisko odmienia się na oba sposoby („Żurawia” i „Żurawa”, „Żurawem”, „Żurawowie”);
+   *  - rzeczownik nijaki na -o („Sitko”): liczba pojedyncza nazwiska, które odmienia się jak rzeczownik żeński
+   *    („Sitki”, „Sitce”, „Sitkę”, „Sitką”; słowo pospolite: „sitka”, „sitku”) — przez analogię do nazwiska na -o
+   *    o tej samej końcówce, jeśli tabela wzorców takie ma („-tko”, „-sło”). Bez takiego wzorca zostaje sama
+   *    liczba mnoga: reguła dla każdego słowa na -o przyjmowałaby też „Miastą”, „Miastę” przy nazwie miejsca.
+   * Rzeczownik na -a („Sikora”) w liczbie pojedynczej odmienia się jak słowo pospolite, więc dostaje tylko liczbę
+   * mnogą („Sikorowie”, „Sikorów”). Bez form: słowo pisane małą literą (słowo pospolite odmienia się po swojemu,
+   * a cudza odmiana przepuściłaby jego literówki: „talizmana” zamiast „talizmanu”), słowo, które nie jest
+   * mianownikiem rzeczownika, rzeczownik nieodmienny („euro”, „guru”, także z odmianą oboczną: „awokado”) albo
+   * odmieniany jak przymiotnik, nijaki o innym zakończeniu i żeński na spółgłoskę (odmiana męska dałaby „Koleja”
+   * — a to także „Koleją” bez ogonka).
    */
-  canInflectKnown(word: string): boolean {
-    if (!/^\p{Lu}\p{Ll}+$/u.test(word)) return false;
+  personalForms(word: string, full = false): Array<[string, string]> {
+    if (!/^\p{Lu}\p{Ll}+$/u.test(word)) return [];
     const lower = word.toLowerCase();
-    const gen = this.paradigm(lower, ':sg:gen').map(([f]) => f.toLowerCase());
-    const stem = lower.slice(0, -1);
-    // bez dopełniacza (forma odmieniona, np. „Kwarcyty”, albo słowo nieodmienne) — nie ma czego porównać
-    return gen.length > 0 && gen.every((f) => f.startsWith(stem));
+    const noun = (part: string) => this.paradigm(lower, part).filter(([, t]) => t.startsWith('subst:'));
+    const nom = noun(':sg:nom').filter(([f]) => f === lower);
+    if (nom.length === 0) return [];
+    const genitives = noun(':sg:gen');
+    const stems = new Set<string>();
+    let masculine = false;
+    let hard = false; // twardy wariant tematu miękkiego tylko w odmianie
+    let neuter = false; // nazwisko na -o: liczba pojedyncza jak rzeczownik żeński
+    if (/[ao]$/u.test(lower)) {
+      // tylko odmiana rzeczownikowa („sikory”, „ziemi”, „sitka”): nie słowo nieodmienne („awokado”) ani odmieniane
+      // jak przymiotnik („była” → „byłej”)
+      const stem = lower.slice(0, -1);
+      const endings = lower.endsWith('o') ? ['a'] : stem.endsWith('i') ? ['', 'i'] : ['y', 'i'];
+      const indeclinable = genitives.some(([f]) => f === lower); // także obok odmiany obocznej („awokado”, „awokada”)
+      if (!indeclinable && genitives.some(([f]) => endings.some((e) => f === stem + e))) {
+        stems.add(stem);
+        neuter = lower.endsWith('o');
+      }
+    } else if (nom.some(([, t]) => /:m[123]$/.test(t))) {
+      masculine = true;
+      // dopełniacz równy słowu to rzeczownik nieodmienny („guru”): bez tematu, więc bez form
+      for (const [f, t] of genitives) {
+        if (f !== lower && /:m[123]$/.test(t) && /[au]$/u.test(f)) stems.add(f.slice(0, -1));
+      }
+      hard = /[bfmpw]$/u.test(lower) && stems.has(lower + 'i');
+      if (hard) stems.add(lower);
+    }
+    if (stems.size === 0) return [];
+    const out: Array<[string, string]> = [];
+    const seen = new Set<string>();
+    const push = (form: string, tag: string) => {
+      const f = word[0] + form.slice(1);
+      if (!seen.has(f + '|' + tag)) { seen.add(f + '|' + tag); out.push([f, tag]); }
+    };
+    if (full) for (const [f, t] of noun(':sg:')) push(f, masculine ? t.replace(/:m[123]$/, ':m1') : t);
+    for (const stem of stems) {
+      if (masculine) for (const c of ['gen', 'acc']) push(stem + 'a', `subst:sg:${c}:m1`);
+      if (masculine) push(stem + 'owi', 'subst:sg:dat:m1');
+      for (const c of ['nom', 'voc']) push(stem + 'owie', `subst:pl:${c}:m1`);
+      for (const c of ['gen', 'acc']) push(stem + 'ów', `subst:pl:${c}:m1`);
+      push(stem + 'om', 'subst:pl:dat:m1');
+      push(stem + 'ami', 'subst:pl:inst:m1');
+      push(stem + 'ach', 'subst:pl:loc:m1');
+    }
+    if (hard) push(lower + 'em', 'subst:sg:inst:m1');
+    if (neuter) {
+      const model = this.autoModel(word);
+      const personal = model !== null && model.endsWith('o') && this.paradigm(model).some(([f, t]) => t === 'subst:sg:acc:m1' && f.endsWith('ę'));
+      if (personal) for (const [f, t] of this.analogy(word, model).forms) if (t.includes(':sg:')) push(f, t);
+    }
+    return out;
+  }
+
+  /** Rzeczowniki pospolite (lematy), których temat dopełniacza to `stem`: „kamieni” → „kamień”, „kowal” → „kowal”. */
+  private nounsByStem(stem: string): string[] {
+    const out = new Set<string>();
+    for (const ending of ['a', 'u']) {
+      for (const r of this.analysis.lookup(stem + ending)) {
+        if (r.stem.length > 0 && r.tag.split('+').some((t) => /^subst:sg:gen:m[123]$/.test(t))) out.add(r.stem);
+      }
+    }
+    return [...out];
+  }
+
+  /**
+   * Nazwa podana w dopełniaczu liczby mnogiej („Lud Miralitów”, „Ród Wilkomirskich”, „Dom Kamieniów”) — słowo
+   * nie jest formą podstawową, więc sama analogia do nazw na -ów („Bytów”) nie da form „Miralitom”, „Miralitami”.
+   * Zwraca formy podstaw, których dopełniaczem liczby mnogiej jest słowo: [forma, tag, lemat]. Podstawy słowa na -ów
+   * to temat i temat z -a („Miralit” i „Miralita”: po samym dopełniaczu nie widać, jak nazywa się jeden członek
+   * grupy), słowa na -ich, -ych — przymiotnik na -i, -y („Wilkomirski”).
+   *  - podstawa nieznana pisowni: jej odmiana przez analogię do każdego wzorca tej końcówki (`candidateModels`),
+   *    który oddaje słowo jako dopełniacz liczby mnogiej — osoby („Miralitowie”, „Miralici”), a gdy taki wzorzec
+   *    jest, także istoty i rzeczy („Mirality”); wzorzec, który słowa nie oddaje, odpada;
+   *  - podstawa znana („Kowal”, „Sikora”, temat „Kamieni-” od „kamień”): formy osobowe rzeczownika (`personalForms`).
+   * Tylko dla słowa nieznanego pisowni: znany dopełniacz liczby mnogiej („Gildia Kupców”, „Dolina Dźwięków”) to
+   * zwykle słowo pospolite, nie nazwa rodu.
+   * Celownik, narzędnik i miejscownik liczby mnogiej są pewne — takie same przy każdej podstawie; mianownik liczby
+   * mnogiej i liczba pojedyncza zależą od podstawy, stąd wszystkie pasujące naraz. Słowo na -ów bywa też nazwą
+   * miejscowości w mianowniku („Bytów”), a samo słowo tego nie rozstrzyga — dlatego `addEntry` dodaje te formy obok
+   * odmiany samego słowa, nie zamiast niej.
+   */
+  private genitivePluralForms(word: string, isKnown: (form: string) => boolean): Array<[string, string, string]> {
+    const m = /^(\p{Lu}\p{Ll}{2,})(ów|ich|ych)$/u.exec(word);
+    if (m === null) return [];
+    const masculine = m[2] === 'ów';
+    const out: Array<[string, string, string]> = [];
+    for (const base of masculine ? [m[1], m[1] + 'a'] : [word.slice(0, -2)]) {
+      if (!isKnown(base)) {
+        for (const model of this.candidateModels(base)) {
+          const forms = this.paradigm(model).length > 0 ? this.analogy(base, model).forms : [];
+          if (forms.some(([f, t]) => f === word && /:pl:gen(?::|$)/.test(t))) for (const [f, t] of forms) out.push([f, t, base]);
+        }
+      } else if (masculine) {
+        const names = new Set([base]);
+        if (base === m[1]) for (const lemma of this.nounsByStem(base.toLowerCase())) names.add(word[0] + lemma.slice(1));
+        for (const name of names) {
+          const forms = this.personalForms(name);
+          if (forms.some(([f]) => f === word)) for (const [f, t] of forms) out.push([f, t, name]);
+        }
+      }
+    }
+    return out;
   }
 
   private isLemma(word: string): boolean {
@@ -129,7 +257,18 @@ export class UserDictionary {
    *     bywa rzadkim słowem o innej odmianie niż większość słów z tą końcówką („wnik”: „wniku”, a „-ownik”: „-ownika”).
    */
   autoModel(word: string): string | null {
+    return this.candidateModels(word)[0] ?? null;
+  }
+
+  /**
+   * Wszystkie wzorce, które pasują do końca słowa, w kolejności `autoModel` (pierwszy to wzorzec dobierany
+   * automatycznie); z tabel końcówek — każda pasująca długość, nie tylko najdłuższa. Do wyboru wzorca, który spełnia
+   * dodatkowy warunek (`genitivePluralForms`).
+   */
+  private candidateModels(word: string): string[] {
     const lower = word.toLowerCase();
+    const out: string[] = [];
+    const push = (m: string | null | undefined) => { if (m != null && !out.includes(m)) out.push(m); };
     const tail = (min: number, max: number): string | null => {
       for (let start = 2; start <= lower.length - min; start++) {
         const t = lower.substring(start);
@@ -137,26 +276,89 @@ export class UserDictionary {
       }
       return null;
     };
-    const fromTable = (table: Record<string, string> | undefined, lengths: number[]): string | null => {
-      if (!table) return null;
-      for (const n of lengths) {
-        if (lower.length <= n + 1) continue;
-        const m = table[lower.slice(-n)];
-        if (m !== undefined) return m;
-      }
-      return null;
+    const fromTable = (table: Record<string, string> | undefined, lengths: number[]): void => {
+      if (!table) return;
+      for (const n of lengths) if (lower.length > n + 1) push(table[lower.slice(-n)]);
     };
-    const long = tail(MIN_TAIL + 1, Infinity);
-    if (long !== null) return long;
-    if (/^\p{Lu}\p{Ll}+$/u.test(word)) {
-      const m = fromTable(this.nameModels.models, [4, 3, 2]);
-      if (m !== null) return m;
+    push(tail(MIN_TAIL + 1, Infinity));
+    if (/^\p{Lu}\p{Ll}+$/u.test(word)) fromTable(this.nameModels.models, [4, 3, 2]);
+    if (/^\p{L}\p{Ll}+$/u.test(word)) fromTable(this.nameModels.lower, [5, 4, 3]);
+    push(tail(MIN_TAIL, MIN_TAIL));
+    return out;
+  }
+
+  /** Formy wzorca przeniesione na słowo: [forma, tag]; `skipped` — formy wzorca o innej końcówce tematu. */
+  private analogy(word: string, model: string, only?: string): { forms: Array<[string, string]>; skipped: number } {
+    const para = this.paradigm(model, only);
+    if (para.length === 0) throw new Error(`Wzorzec „${model}” nie ma form w słowniku syntezy`);
+    const lowerWord = word.toLowerCase();
+    const ml = model.toLowerCase();
+    const forms: Array<[string, string]> = [];
+    let skipped = 0;
+    for (const [form, tag] of para) {
+      // wspólny początek wzorca i jego formy; resztę wzorca zastępujemy resztą formy
+      const fl = form.toLowerCase();
+      let p = 0;
+      while (p < ml.length && p < fl.length && ml[p] === fl[p]) p++;
+      const mSuf = ml.substring(p);
+      if (!lowerWord.endsWith(mSuf)) { skipped++; continue; }
+      forms.push([word.substring(0, word.length - mSuf.length) + form.substring(p), tag]);
     }
-    if (/^\p{L}\p{Ll}+$/u.test(word)) {
-      const m = fromTable(this.nameModels.lower, [5, 4, 3]);
-      if (m !== null) return m;
+    return { forms, skipped };
+  }
+
+  /** Zapisuje formę wpisu; `lemma` null — forma bez odczytań (dokładna, słowo bez wzorca). */
+  private put(entry: string, form: string, lemma: string | null, tag: string, added: string[]): void {
+    let rs = this.forms.get(form);
+    if (!rs) this.forms.set(form, (rs = []));
+    if (lemma !== null) {
+      let r = rs.find((x) => x.lemma === lemma && x.pos === tag);
+      if (!r) rs.push((r = { lemma, pos: tag }));
+      let by = this.readers.get(r);
+      if (!by) this.readers.set(r, (by = new Set()));
+      by.add(entry);
     }
-    return tail(MIN_TAIL, MIN_TAIL);
+    this.own(form, entry, added);
+  }
+
+  /**
+   * Wpis słownika projektu tak, jak dodaje go wątek — jedno miejsce decyzji dla `setUserWords`, `tryWord`, `inflect`
+   * i narzędzi w Node:
+   *  - forma dokładna i wpis ze wzorcem od autora (`like`) — jak `add`; słowo, które pisownia już zna, wnosi wtedy
+   *    tylko formy nieznane (znane zostają przy odczytaniach ze słownika — wpis by je zastąpił i zubożył);
+   *  - słowo, które pisownia już zna, bez wzorca („Kamień”, „Kwarcyt”, „Las” z „Czarny Las”): formy osobowe na jego
+   *    własnym temacie (`personalForms`), nie analogia do nazw o tej samej końcówce;
+   *  - słowo nieznane: odmiana automatyczna (`add`), a dla nazwy w dopełniaczu liczby mnogiej także formy jej
+   *    podstawy (`genitivePluralForms`).
+   * Błąd wzorca (`like` spoza słownika) zgłasza jak `add`.
+   * @param isKnown czy pisownia modułu zna formę (sam słownik główny, bez słownika projektu)
+   * @param all także formy znane pisowni — do pokazania odmiany; domyślnie do słownika trafiają tylko nieznane
+   */
+  addEntry(entry: UserEntry, isKnown: (form: string) => boolean, all = false): AddResult {
+    const t0 = performance.now();
+    const word = entry.word;
+    if (entry.exact) return this.add({ word, exact: true });
+    const known = isKnown(word);
+    const keep = all ? undefined : (f: string) => !isKnown(f);
+    if (entry.like !== undefined) return this.add({ word, like: entry.like, only: entry.only, keep: known ? keep : undefined });
+    if (!known) {
+      const r = this.add({ word });
+      const added = this.byEntry.get(word)!;
+      const before = added.length;
+      for (const [f, tag, lemma] of this.genitivePluralForms(word, isKnown)) {
+        if (keep === undefined || keep(f)) this.put(word, f, lemma, tag, added);
+      }
+      return { ...r, forms: r.forms + added.length - before, ms: performance.now() - t0 };
+    }
+    this.remove(word);
+    const added: string[] = [];
+    for (const [f, tag] of this.personalForms(word, all)) {
+      if (keep === undefined || keep(f)) this.put(word, f, word, tag, added);
+    }
+    // odmiana do pokazania: słowo bez własnych form zostaje samo
+    if (all && !added.includes(word)) this.put(word, word, null, '', added);
+    this.byEntry.set(word, added);
+    return { word, model: null, auto: false, forms: added.length, skipped: 0, ms: performance.now() - t0 };
   }
 
   add(entry: UserEntry | string): AddResult {
@@ -173,33 +375,14 @@ export class UserDictionary {
       auto = e.like === undefined && model !== null;
     }
     if (model !== null) {
-      const para = this.paradigm(model, e.only);
-      if (para.length === 0) throw new Error(`Wzorzec „${model}” nie ma form w słowniku syntezy`);
-      const lowerWord = word.toLowerCase();
-      for (const [form, tag] of para) {
-        // wspólny początek wzorca i jego formy; resztę wzorca zastępujemy resztą formy
-        const ml = model.toLowerCase();
-        const fl = form.toLowerCase();
-        let p = 0;
-        while (p < ml.length && p < fl.length && ml[p] === fl[p]) p++;
-        const mSuf = ml.substring(p);
-        if (!lowerWord.endsWith(mSuf)) { skipped++; continue; }
-        const f = word.substring(0, word.length - mSuf.length) + form.substring(p);
+      const a = this.analogy(word, model, e.only);
+      skipped = a.skipped;
+      for (const [f, tag] of a.forms) {
         if (e.keep !== undefined && !e.keep(f)) { skipped++; continue; }
-        const rs = this.forms.get(f);
-        const reading: Reading = { lemma: word, pos: tag };
-        if (rs) {
-          if (!rs.some((r) => r.lemma === word && r.pos === tag)) rs.push(reading);
-        } else {
-          this.forms.set(f, [reading]);
-        }
-        this.own(f, word, added);
+        this.put(word, f, word, tag, added);
       }
     }
-    if (e.keep === undefined || e.keep(word)) {
-      if (!this.forms.has(word)) this.forms.set(word, []);
-      this.own(word, word, added);
-    }
+    if (e.keep === undefined || e.keep(word)) this.put(word, word, null, '', added);
     this.byEntry.set(word, added);
     return { word, model, auto, forms: added.length, skipped, ms: performance.now() - t0 };
   }
@@ -223,9 +406,13 @@ export class UserDictionary {
         this.forms.delete(f);
         this.owners.delete(f);
       } else {
-        // forma zostaje dla innych wpisów — znikają tylko odczytania tego lematu
+        // forma zostaje dla innych wpisów — znikają tylko odczytania, których nie wniósł nikt inny
         const rs = this.forms.get(f)!;
-        for (let i = rs.length - 1; i >= 0; i--) if (rs[i].lemma === word) rs.splice(i, 1);
+        for (let i = rs.length - 1; i >= 0; i--) {
+          const by = this.readers.get(rs[i]);
+          by?.delete(word);
+          if (!by || by.size === 0) rs.splice(i, 1);
+        }
       }
     }
     this.byEntry.delete(word);
@@ -267,7 +454,7 @@ export class UserDictionary {
   entryForms(word: string): Array<[string, string]> {
     const out: Array<[string, string]> = [];
     for (const f of this.byEntry.get(word) ?? []) {
-      const tags = (this.forms.get(f) ?? []).filter((r) => r.lemma === word).map((r) => r.pos ?? '');
+      const tags = (this.forms.get(f) ?? []).filter((r) => this.readers.get(r)?.has(word)).map((r) => r.pos ?? '');
       if (tags.length === 0) out.push([f, '']);
       else for (const t of tags) out.push([f, t]);
     }
