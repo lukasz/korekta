@@ -16,10 +16,27 @@
  *    tego słowa („Kamieniowie”, „Kamieniów”), zob. `personalForms`;
  *  - nazwa podana w dopełniaczu liczby mnogiej („Lud Miralitów”): odmiana podstawy („Miralit”: „Miralitom”,
  *    „Miralitami”), zob. `genitivePluralForms`.
+ * Oba dotyczą nazw osób i grup ludzi. Od 0.5.0 wpis może powiedzieć, czego nazwą jest słowo (`entity`): nazwa
+ * miejsca albo rzeczy nie dostaje form osobowych („Stare Miasto” — bez „Miastowie”), a nazwa rzeczy, która odmienia
+ * się jak imię (statek „Huragan”), dostaje z nich tylko dopełniacz i biernik na -a („Huragana”).
  */
 import type { Dictionary } from './fsa.ts';
 import { findByCase } from './spell.ts';
 import type { Reading } from './types.ts';
+
+/**
+ * Czego nazwą jest słowo wpisu (od 0.5.0): `person` — osoby albo innej istoty z imieniem, `group` — grupy ludzi
+ * (ród, plemię, zakon), `thing` — rzeczy, która nosi imię i odmienia się jak ono (statek, pojazd, maszyna, broń:
+ * „Huragan” — „Huragana”), `place` — miejsca, `other` — czegokolwiek innego (przedmiot, pojęcie). Decyduje o formach
+ * osobowych w `addEntry`.
+ */
+export type EntityKind = 'person' | 'group' | 'thing' | 'place' | 'other';
+export const ENTITY_KINDS: readonly EntityKind[] = ['person', 'group', 'thing', 'place', 'other'];
+
+/** Rodzaj z komunikatu wątku: znana wartość albo undefined (brak pola, wartość nieznana — jak w 0.4.1). */
+export function entityKind(raw: unknown): EntityKind | undefined {
+  return (ENTITY_KINDS as readonly unknown[]).includes(raw) ? raw as EntityKind : undefined;
+}
 
 export interface UserEntry {
   /** Forma dokładna albo lemat (mianownik / bezokolicznik). */
@@ -36,6 +53,11 @@ export interface UserEntry {
    * („Kwarcyta”), a znane zostają przy odczytaniach ze słownika (wpis zastępuje odczytania, więc zubożyłby je).
    */
   keep?: (form: string) => boolean;
+  /**
+   * Czego nazwą jest słowo (od 0.5.0; tylko `addEntry`). Brak — jak w 0.4.1: każda nazwa może być nazwą osoby
+   * albo grupy.
+   */
+  entity?: EntityKind;
 }
 
 /** Wzorce odmiany według końcówki (tools/build-name-models.ts). */
@@ -135,8 +157,10 @@ export class UserDictionary {
    * mianownikiem rzeczownika, rzeczownik nieodmienny („euro”, „guru”, także z odmianą oboczną: „awokado”) albo
    * odmieniany jak przymiotnik, nijaki o innym zakończeniu i żeński na spółgłoskę (odmiana męska dałaby „Koleja”
    * — a to także „Koleją” bez ogonka).
+   * Z `singular` (nazwa rzeczy, która odmienia się jak imię: statek „Huragan”) zostaje sam dopełniacz i biernik na -a
+   * rzeczownika męskiego („Huragana”), a z `full` także liczba pojedyncza samego rzeczownika.
    */
-  personalForms(word: string, full = false): Array<[string, string]> {
+  personalForms(word: string, full = false, singular = false): Array<[string, string]> {
     if (!/^\p{Lu}\p{Ll}+$/u.test(word)) return [];
     const lower = word.toLowerCase();
     const noun = (part: string) => this.paradigm(lower, part).filter(([, t]) => t.startsWith('subst:'));
@@ -176,6 +200,7 @@ export class UserDictionary {
     if (full) for (const [f, t] of noun(':sg:')) push(f, masculine ? t.replace(/:m[123]$/, ':m1') : t);
     for (const stem of stems) {
       if (masculine) for (const c of ['gen', 'acc']) push(stem + 'a', `subst:sg:${c}:m1`);
+      if (singular) continue;
       if (masculine) push(stem + 'owi', 'subst:sg:dat:m1');
       for (const c of ['nom', 'voc']) push(stem + 'owie', `subst:pl:${c}:m1`);
       for (const c of ['gen', 'acc']) push(stem + 'ów', `subst:pl:${c}:m1`);
@@ -183,6 +208,7 @@ export class UserDictionary {
       push(stem + 'ami', 'subst:pl:inst:m1');
       push(stem + 'ach', 'subst:pl:loc:m1');
     }
+    if (singular) return out;
     if (hard) push(lower + 'em', 'subst:sg:inst:m1');
     if (neuter) {
       const model = this.autoModel(word);
@@ -330,6 +356,13 @@ export class UserDictionary {
    *    własnym temacie (`personalForms`), nie analogia do nazw o tej samej końcówce;
    *  - słowo nieznane: odmiana automatyczna (`add`), a dla nazwy w dopełniaczu liczby mnogiej także formy jej
    *    podstawy (`genitivePluralForms`).
+   * Formy osobowe i formy podstawy (dwa ostatnie punkty) dostaje tylko nazwa osoby albo grupy: wpis bez `entity`
+   * (jak w 0.4.1), `person` albo `group`. Nazwa miejsca i inna (`place`, `other`) zostaje przy słowniku — słowo znane
+   * bez nowych form („Stare Miasto” — bez „Miastowie”, „Miastów”), nieznane z samą odmianą automatyczną (słowo na
+   * -ów odmienia się wtedy tylko jak nazwa miejscowa: „Tarnobrzów” → „Tarnobrzowa”, bez „Tarnobrzom”). Nazwa rzeczy
+   * odmienianej jak imię (`thing`) jest jak `place`, ale słowo znane dostaje z form osobowych dopełniacz i biernik
+   * na -a („Huragan” → „Huragana”; bez „Huraganowie”).
+   * Wpis zastępuje wcześniejszy wpis tego samego słowa w całości (także jego `entity`).
    * Błąd wzorca (`like` spoza słownika) zgłasza jak `add`.
    * @param isKnown czy pisownia modułu zna formę (sam słownik główny, bez słownika projektu)
    * @param all także formy znane pisowni — do pokazania odmiany; domyślnie do słownika trafiają tylko nieznane
@@ -341,8 +374,11 @@ export class UserDictionary {
     const known = isKnown(word);
     const keep = all ? undefined : (f: string) => !isKnown(f);
     if (entry.like !== undefined) return this.add({ word, like: entry.like, only: entry.only, keep: known ? keep : undefined });
+    const personal = entry.entity === undefined || entry.entity === 'person' || entry.entity === 'group';
+    const thing = entry.entity === 'thing';
     if (!known) {
       const r = this.add({ word });
+      if (!personal) return { ...r, ms: performance.now() - t0 };
       const added = this.byEntry.get(word)!;
       const before = added.length;
       for (const [f, tag, lemma] of this.genitivePluralForms(word, isKnown)) {
@@ -352,7 +388,7 @@ export class UserDictionary {
     }
     this.remove(word);
     const added: string[] = [];
-    for (const [f, tag] of this.personalForms(word, all)) {
+    for (const [f, tag] of personal || thing ? this.personalForms(word, all, thing) : []) {
       if (keep === undefined || keep(f)) this.put(word, f, word, tag, added);
     }
     // odmiana do pokazania: słowo bez własnych form zostaje samo

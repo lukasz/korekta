@@ -126,6 +126,39 @@ send({ type: 'check', id: 10, paragraphs: [grouped] });
 const groupedHits = (await next()).results[0].filter((h: any) => h.kind === 'spelling').map((h: any) => grouped.slice(h.from, h.to));
 check(JSON.stringify(groupedHits) === '["Miralitamy"]', `nazwa grupy i nazwisko rodziny: ${groups.results.map((r: any) => `${r.word} +${r.forms}`).join(', ')}; podkreślone: ${groupedHits.join(', ') || 'nic'}`);
 
+// od 0.5.0: rodzaj nazwy (`entity`) — formy osobowe tylko dla osób i grup; nieznana wartość jak brak pola (0.4.1)
+const kinded = 'Miastowie z Dębiczowa pomogli Miralitom, a Dębiczom nie.';
+const spellingIn = async (id: number, entries: object[]) => {
+  send({ type: 'userWords', id, entries });
+  await next();
+  send({ type: 'check', id: id + 1, paragraphs: [kinded] });
+  return (await next()).results[0].filter((h: any) => h.kind === 'spelling').map((h: any) => kinded.slice(h.from, h.to)).join(' ');
+};
+const withKinds = await spellingIn(11, [{ word: 'Miasto', entity: 'place' }, { word: 'Dębiczów', entity: 'place' }, { word: 'Miralitów', entity: 'group' }]);
+const withoutKinds = await spellingIn(13, [{ word: 'Miasto' }, { word: 'Dębiczów' }, { word: 'Miralitów' }]);
+const oddKinds = await spellingIn(15, [{ word: 'Miasto', entity: 'miasto' }, { word: 'Dębiczów', entity: 7 }, { word: 'Miralitów', entity: null }]);
+check(withKinds === 'Miastowie Dębiczom' && withoutKinds === '' && oddKinds === '',
+  `rodzaj nazwy: miejsca „Miasto”, „Dębiczów”, grupa „Miralitów” — podkreślone „${withKinds}”; bez rodzaju „${withoutKinds}”; nieznany rodzaj „${oddKinds}”`);
+const kindTries: [object, string][] = [[{ word: 'Dębiczów', entity: 'person' }, 'Dębiczom'], [{ word: 'Dębiczów', entity: 'place' }, 'Dębiczom'],
+  [{ word: 'Dębiczów', entity: 'place' }, 'Dębiczowa'], [{ word: 'Kwarcyt', entity: 'other' }, 'Kwarcyta'],
+  [{ word: 'Kwarcyt', entity: 'thing' }, 'Kwarcyta'], [{ word: 'Kwarcyt', entity: 'thing' }, 'Kwarcytowie']];
+const kindTried: boolean[] = [];
+for (const [entry, form] of kindTries) {
+  send({ type: 'tryWord', id: 42, entry, form });
+  kindTried.push((await next()).accepted);
+}
+check(JSON.stringify(kindTried) === '[true,false,true,false,true,false]',
+  `próba wpisu z rodzajem: osoba Dębiczów→Dębiczom, miejsce →Dębiczom, miejsce →Dębiczowa, inne Kwarcyt→Kwarcyta, rzecz →Kwarcyta, rzecz →Kwarcytowie: ${kindTried.join(', ')}`);
+send({ type: 'inflect', id: 43, entry: { word: 'Kwarcyt', entity: 'place' } });
+const placeShown = await next();
+send({ type: 'inflect', id: 44, entry: { word: 'Dębiczów', entity: 'place' } });
+const placeForms = (await next()).forms as [string, string][];
+send({ type: 'inflect', id: 46, entry: { word: 'Kwarcyt', entity: 'thing' } });
+const thingForms = ((await next()).forms as [string, string][]).map(([f]) => f);
+check(JSON.stringify(placeShown.forms) === '[["Kwarcyt",""]]' && placeForms.some(([f]) => f === 'Dębiczowa') && !placeForms.some(([f]) => f === 'Dębiczom')
+  && thingForms.includes('Kwarcyta') && thingForms.includes('Kwarcytu') && !thingForms.includes('Kwarcytowie'),
+  `odmiana do pokazania z rodzajem: miejsce „Kwarcyt” samo, miejsce „Dębiczów” ${placeForms.length} form bez form grupy, rzecz „Kwarcyt”: ${thingForms.join(' ')}`);
+
 // zła odpowiedź z pamięci podręcznej (adres z wersją, zapamiętany przed wdrożeniem): ponowienie z pominięciem pamięci
 staleOnly = 'data/grammar.gz';
 send({ type: 'init', base: BASE });

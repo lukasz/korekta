@@ -46,8 +46,10 @@ npm test
 - `test/odstepstwa-check.ts` — celowe odstępstwo od LanguageToola (opcja silnika, w testach zgodności wyłączona):
   “…” i „…" (prosty znak zamykający) jako pary cudzysłowów (`extraQuotePairs`).
 - `test/extension-check.ts` — punkt rozszerzeń (`src/extension.ts`): każde wpięcie na rozszerzeniu testowym.
+- `test/userdict-check.ts` — słownik projektu: formy, które wnosi wpis (nazwa równa rzeczownikowi, nazwa
+  w dopełniaczu liczby mnogiej, rodzaj nazwy), i ich skutek w sprawdzaniu akapitu.
 - `test/dist-check.ts` — zbudowane wydanie przez protokół wątku: wczytanie z manifestu, sprawdzenie, podpowiedzi,
-  słownik projektu (także słowa znane słownikowi w innym znaczeniu), odmiana wpisu (`inflect`), rozszerzenia z `init`
+  słownik projektu (także słowa znane słownikowi w innym znaczeniu i rodzaj nazwy), odmiana wpisu (`inflect`), rozszerzenia z `init`
   (pliki testowe `test/rozszerzenia/`; nieudane są pomijane), licencje w wydaniu.
 
 Teksty testowe: 61 zdań testowych, proza napisana do testów, tekst wywołujący reguły Javy (`java.txt`: przypadki
@@ -81,6 +83,14 @@ w miejsce dostarczonego.
 
 ## Zmiany
 
+- **0.5.0** — słownik projektu, rodzaj nazwy. Wpis słownika w wątku (`userWords`, `tryWord`, `inflect`) może podać,
+  czego nazwą jest słowo: `entity: 'person' | 'group' | 'thing' | 'place' | 'other'` (osoba, grupa ludzi, rzecz
+  odmieniana jak imię, miejsce, inne). Formy osobowe z 0.4.1 dostają tylko osoby i grupy: nazwa miejsca albo rzeczy
+  równa rzeczownikowi odmienia się jak słowo pospolite („Stare Miasto” — bez „Miastowie”, „Miastów”; „Kwarcyt” jako
+  skała — bez „Kwarcyta”), a słowo na -ów w nazwie miejsca odmienia się tylko jak nazwa miejscowa („Tarnobrzowa”, bez
+  „Tarnobrzom”). Rzecz, która nosi imię i odmienia się jak ono (statek, pojazd, maszyna, broń), dostaje z form
+  osobowych sam dopełniacz i biernik na -a (`thing`: „Huragan” — „Huragana”, bez „Huraganowie”). Brak pola albo
+  nieznana wartość — jak w 0.4.1. Decyzja dalej w jednym miejscu (`UserDictionary.addEntry`).
 - **0.4.1** — słownik projektu, nazwy. Słowo, które pisownia zna jako rzeczownik pospolity („Kamień” — nazwisko),
   odmienia się na własnym temacie z końcówkami nazwy osoby („Kamieniowie”, „Kamieniów”; „Kwarcyta”, „Sitkę” jak
   dotąd), a nie przez analogię do nazw o tej samej końcówce — po dodaniu nazwy „Głębia” pisownia nie przyjmuje już

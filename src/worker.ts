@@ -21,7 +21,9 @@
  *   ← { type: 'checked', id, results: ShownHit[][] }    (pozycje liczone w akapicie; kolejność jak `paragraphs`)
  *   → { type: 'suggest', id, word, sentenceStart }
  *   ← { type: 'suggested', id, suggestions: string[] }
- *   → { type: 'userWords', id, entries: UserWord[] }   słownik projektu/konta — zastępuje poprzedni w całości
+ *   → { type: 'userWords', id, entries: UserWord[] }   słownik projektu/konta — zastępuje poprzedni w całości;
+ *                                                    UserWord: { word, like?, exact?, entity? } (niżej); to samo
+ *                                                    słowo podane drugi raz zastępuje swój wcześniejszy wpis
  *   ← { type: 'userWordsSet', id, results: { word, model, forms }[] }   (forms: ile form doszło; słowo znane pisowni
  *                                                    dostaje tylko formy nieznane — 0, gdy wszystkie są znane)
  *   → { type: 'tryWord', id, entry: UserWord, form }   czy sam ten wpis sprawi, że pisownia przyjmie `form`
@@ -38,7 +40,8 @@
  */
 import { Engine } from './pipeline.ts';
 import type { ParagraphContext, ShownHit } from './pipeline.ts';
-import type { UserDictionary } from './userdict.ts';
+import { entityKind } from './userdict.ts';
+import type { EntityKind, UserDictionary } from './userdict.ts';
 import type { ExtensionFactory, ExtensionModule } from './extension.ts';
 
 export interface UserWord {
@@ -48,6 +51,13 @@ export interface UserWord {
   like?: string;
   /** Tylko ta forma, bez odmiany. */
   exact?: boolean;
+  /**
+   * Od 0.5.0: czego nazwą jest słowo — 'person', 'group', 'thing', 'place' albo 'other' (EntityKind w userdict.ts).
+   * Formy osobowe nazw dostają tylko osoby i grupy, a rzecz odmieniana jak imię ('thing') — sam dopełniacz i biernik
+   * na -a; brak pola albo inna wartość — jak w 0.4.1 (każda nazwa jak osoba).
+   * Nie dotyczy wpisu ze wzorcem (`like`), formy dokładnej ani frazy.
+   */
+  entity?: EntityKind;
 }
 
 interface ManifestFile { path: string; bytes: number; sha256: string }
@@ -249,7 +259,7 @@ function addEntry(ud: UserDictionary, w: UserWord): { word: string; model: strin
     return { word, model: null, forms: 1 };
   }
   try {
-    const r = ud.addEntry({ word, like: w.like, exact: w.exact }, knownToSpeller);
+    const r = ud.addEntry({ word, like: w.like, exact: w.exact, entity: entityKind(w.entity) }, knownToSpeller);
     return { word, model: r.model, forms: r.forms };
   } catch {
     // wzorzec spoza słownika itp. — słowo zostaje przynajmniej w tej formie (znane — bez zmian)
@@ -294,7 +304,7 @@ function inflect(w: UserWord): { word: string; model: string | null; auto: boole
   if (word.length === 0 || /\s/.test(word) || w.exact) return { word, model: null, auto: false, forms: word ? [[word, '']] : [] };
   const ud = e.createUserDictionary();
   try {
-    const r = ud.addEntry({ word, like: w.like }, knownToSpeller, true);
+    const r = ud.addEntry({ word, like: w.like, entity: entityKind(w.entity) }, knownToSpeller, true);
     return { word, model: r.model, auto: r.auto, forms: ud.entryForms(word) };
   } catch {
     return { word, model: null, auto: false, forms: [[word, '']] };

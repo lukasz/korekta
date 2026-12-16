@@ -4,7 +4,7 @@
 // w sprawdzaniu akapitu. Nazwy w przypadkach są zmyślone.
 // Użycie: npm run compile && node test/userdict-check.ts
 import { nodeEngine } from './node-engine.ts';
-import type { UserDictionary } from '../src/userdict.ts';
+import type { EntityKind, UserDictionary } from '../src/userdict.ts';
 
 let bad = false;
 const check = (ok: boolean, what: string) => { console.log(`${ok ? 'OK ' : 'BŁĄD'} ${what}`); if (!ok) bad = true; };
@@ -133,6 +133,84 @@ forms(dict('Borowit'), ['Borowita', 'Borowitowi', 'Borowitem'], ['Borowitamy'], 
   const after = spelled(p);
   e.setUserDictionary(null);
   check(before === 'Miralitami Kamieniowie Miralitamy' && after === 'Miralitamy', `pisownia w akapicie: bez słownika „${before}”, ze słownikiem „${after}”`);
+}
+
+// 7. rodzaj nazwy (`entity`, od 0.5.0): formy osobowe tylko dla osób i grup
+{
+  const as = (entity: EntityKind | undefined, ...words: string[]) => {
+    const ud = e.createUserDictionary();
+    for (const word of words) ud.addEntry({ word, entity }, known);
+    return ud;
+  };
+  const sample = ['Kamień', 'Kwarcyt', 'Zorza', 'Sitko', 'Żuraw', 'Orzeł', 'Miasto', 'Głębia', 'Miralitów', 'Dębiczów',
+    'Wilkomirskich', 'Tarnobrzów', 'Borowit', 'Ksylański', 'Pole', 'Tarnów'];
+  const dump = (ud: UserDictionary) => JSON.stringify(sample.map((w) => ud.entryForms(w)));
+  const plain = dump(as(undefined, ...sample));
+  check(dump(as('person', ...sample)) === plain && dump(as('group', ...sample)) === plain,
+    'osoba i grupa (`person`, `group`): te same formy co wpis bez rodzaju (0.4.1)');
+  const place = as('place', ...sample);
+  check(dump(as('other', ...sample)) === dump(place), 'nazwa inna (`other`): te same formy co nazwa miejsca');
+  // rzecz odmieniana jak imię (`thing`): z form osobowych tylko dopełniacz i biernik na -a słowa znanego
+  const thing = as('thing', ...sample, 'Huragan');
+  const unknown = ['Miralitów', 'Dębiczów', 'Wilkomirskich', 'Tarnobrzów', 'Borowit', 'Ksylański'];
+  check(JSON.stringify(unknown.map((w) => thing.entryForms(w))) === JSON.stringify(unknown.map((w) => place.entryForms(w))),
+    'rzecz (`thing`): słowo nieznane pisowni — te same formy co nazwa miejsca');
+  forms(thing, ['Huragana', 'Kwarcyta', 'Żurawa', 'Orła', 'Tarnobrzowa', 'Borowita'],
+    ['Huraganowie', 'Żurawowi', 'Kwarcytowie', 'Kamieniowie', 'Kamieniów', 'Zorzowie', 'Sitkę', 'Sitką',
+      'Żurawem', 'Żurawowie', 'Miastowie', 'Miastów', 'Głębiowie', 'Miralitom', 'Dębiczom', 'Wilkomirscy', 'Tarnobrzom'],
+    'rzecz (`thing`): dopełniacz i biernik na -a, bez liczby mnogiej rodziny, celownika na -owi, narzędnika twardego i form na -o');
+  check(['Huragan', 'Kwarcyt', 'Żuraw'].every((w) => thing.entryForms(w).length > 0 && thing.entryForms(w).every(([, t]) => /^subst:sg:(gen|acc):m1$/.test(t))),
+    'rzecz: słowo znane wnosi tylko dopełniacz i biernik liczby pojedynczej');
+  check(['Kamień', 'Zorza', 'Sitko', 'Miasto', 'Głębia', 'Pole', 'Tarnów'].every((w) => thing.entryForms(w).length === 0),
+    'rzecz: słowo znane bez formy na -a różnej od słownikowej (żeńskie, nijakie, „kamienia”) nie wnosi nic');
+  forms(place, ['Tarnobrzowa', 'Tarnobrzowie', 'Miralitowa', 'Borowita', 'Borowitowi', 'Ksylańskiego'],
+    ['Kamieniowie', 'Kamieniów', 'Kwarcyta', 'Kwarcytowie', 'Zorzowie', 'Sitkę', 'Sitką', 'Żurawa', 'Żurawem',
+      'Miastowie', 'Miastów', 'Głębiowie', 'Miralitami', 'Miralitom', 'Miralici', 'Dębiczom', 'Dębiczami', 'Wilkomirscy',
+      'Wilkomirskim', 'Tarnobrzom', 'Tarnobrzami'],
+    'miejsce (`place`): bez liczby mnogiej rodziny i dopełniacza osoby; słowo na -ów tylko jak nazwa miejscowa; nieznane z odmianą automatyczną');
+  check(['Kamień', 'Kwarcyt', 'Zorza', 'Sitko', 'Żuraw', 'Orzeł', 'Miasto', 'Głębia', 'Pole', 'Tarnów'].every((w) => place.entryForms(w).length === 0),
+    'miejsce: słowo znane pisowni nie wnosi żadnych form (odmienia się jak słowo pospolite)');
+  check(place.readings('Miralitów')?.every((r) => r.lemma === 'Miralitów' && /^subst:sg:(nom|acc)/.test(r.pos ?? '')) === true,
+    `miejsce: „Miralitów” to tylko mianownik i biernik nazwy miejscowej (${place.readings('Miralitów')?.map((r) => r.pos).join(' ')})`);
+  const shown = e.createUserDictionary();
+  shown.addEntry({ word: 'Kamień', entity: 'place' }, known, true);
+  shown.addEntry({ word: 'Tarnobrzów', entity: 'place' }, known, true);
+  check(JSON.stringify(shown.entryForms('Kamień')) === '[["Kamień",""]]' && shown.entryForms('Tarnobrzów').some(([f, t]) => f === 'Tarnobrzowa' && t.includes(':sg:gen')),
+    'odmiana do pokazania: miejsce znane pisowni zostaje samo („Kamień”), nieznane z odmianą miejscową („Tarnobrzowa”)');
+  shown.addEntry({ word: 'Huragan', entity: 'thing' }, known, true);
+  const shownThing = shown.entryForms('Huragan').map(([f]) => f);
+  check(['Huragan', 'Huraganu', 'Huragana', 'Huraganowi'].every((f) => shownThing.includes(f)) && !shownThing.some((f) => /owie$|ów$|ami$/.test(f)),
+    `odmiana do pokazania: rzecz — liczba pojedyncza rzeczownika i „Huragana”, bez liczby mnogiej (${shownThing.join(' ')})`);
+  // to samo słowo drugi raz: późniejszy wpis zastępuje wcześniejszy razem z rodzajem
+  const swap = as('place', 'Kamień', 'Miralitów');
+  swap.addEntry({ word: 'Kamień', entity: 'person' }, known);
+  swap.addEntry({ word: 'Miralitów', entity: 'group' }, known);
+  forms(swap, ['Kamieniowie', 'Miralitami'], [], 'nazwa miejsca podana potem jako osoba albo grupa: formy osobowe wracają');
+  swap.addEntry({ word: 'Kamień', entity: 'other' }, known);
+  swap.addEntry({ word: 'Miralitów', entity: 'place' }, known);
+  forms(swap, ['Miralitowa'], ['Kamieniowie', 'Miralitami'], 'i odwrotnie: późniejsza nazwa miejsca albo inna zabiera formy osobowe');
+  swap.addEntry({ word: 'Kwarcyt', entity: 'person' }, known);
+  swap.addEntry({ word: 'Kwarcyt', entity: 'thing' }, known);
+  forms(swap, ['Kwarcyta'], ['Kwarcytowie'], 'osoba zastąpiona rzeczą: zostaje dopełniacz na -a, liczba mnoga rodziny znika');
+  // wzorzec od autora i forma dokładna nie zależą od rodzaju
+  const like = e.createUserDictionary();
+  like.addEntry({ word: 'Kolej', like: 'Maciej', entity: 'place' }, known);
+  like.addEntry({ word: 'Ksyl', exact: true, entity: 'thing' }, known);
+  forms(like, ['Koleja', 'Kolejowie', 'Ksyl'], ['Ksyla'], 'wzorzec od autora i forma dokładna: rodzaj bez znaczenia');
+  // skutek w akapicie
+  const spelled = (p: string) => e.checkParagraphShown(p).filter((h) => h.kind === 'spelling').map((h) => p.slice(h.from, h.to)).join(' ');
+  const p = 'Miastowie z Dębiczowa pomogli Miralitom, a Dębiczom nie.';
+  const ud = e.createUserDictionary();
+  ud.addEntry({ word: 'Miasto', entity: 'place' }, known);
+  ud.addEntry({ word: 'Dębiczów', entity: 'place' }, known);
+  ud.addEntry({ word: 'Miralitów', entity: 'group' }, known);
+  e.setUserDictionary(ud);
+  const after = spelled(p);
+  e.setUserDictionary(as(undefined, 'Miasto', 'Dębiczów', 'Miralitów'));
+  const before = spelled(p);
+  e.setUserDictionary(null);
+  check(before === '' && after === 'Miastowie Dębiczom',
+    `pisownia w akapicie: bez rodzaju „${before}”, z rodzajem (miejsca: „Miasto”, „Dębiczów”; grupa: „Miralitów”) „${after}”`);
 }
 
 if (bad) { console.error('userdict-check: BŁĘDY'); process.exit(1); }
