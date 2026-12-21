@@ -13,11 +13,14 @@
  *   ← { type: 'ready', version, extensions: { url, name?, version? }[], ms: { fetch, build } }
  *                                                    albo  { type: 'failed', stage: 'load' | 'build', message }
  *   → { type: 'check', id, paragraphs: string[], context? }   context: { names?: string[], picky?: boolean,
- *                                                    categories?: string[], kind?: string } (ParagraphContext): names —
+ *                                                    categories?: string[], kind?: string,
+ *                                                    notation?: Record<string, string> } (ParagraphContext): names —
  *                                                    słowa z wielkiej litery powtarzane w całym dokumencie (dla
  *                                                    rozszerzeń); od 0.4.0 picky — reguły „picky” w tym sprawdzeniu,
  *                                                    categories — tylko trafienia tych kategorii, kind — rodzaj tekstu
- *                                                    dla rozszerzeń; dotyczy wszystkich akapitów tego wywołania
+ *                                                    dla rozszerzeń; od 0.6.0 notation — zapis tekstu dla rozszerzeń,
+ *                                                    np. { dash: '–' } (tylko pary z wartością tekstową; bez takich
+ *                                                    par jak bez pola); dotyczy wszystkich akapitów tego wywołania
  *   ← { type: 'checked', id, results: ShownHit[][] }    (pozycje liczone w akapicie; kolejność jak `paragraphs`)
  *   → { type: 'suggest', id, word, sentenceStart }
  *   ← { type: 'suggested', id, suggestions: string[] }
@@ -316,10 +319,20 @@ function stringList(raw: unknown): string[] {
   return Array.isArray(raw) ? [...new Set(raw.filter((n): n is string => typeof n === 'string'))].sort() : [];
 }
 
+/** Pary zapisu tekstu (`context.notation`, od 0.6.0): tylko z wartością tekstową, posortowane według klucza; pusta
+ *  lista, gdy pole nie jest obiektem (także tablica i null). */
+function notationPairs(raw: unknown): Array<[string, string]> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [];
+  return Object.entries(raw)
+    .filter((e): e is [string, string] => typeof e[1] === 'string')
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 /** Kontekst akapitów z komunikatu `check` i przedrostek klucza pamięci wyników (ten sam tekst w innym kontekście
- *  może dać inne trafienia — klucz obejmuje każde pole kontekstu). Bez kontekstu klucz jest pusty. */
-function paragraphContext(raw: unknown): { context: ParagraphContext; key: string } {
-  const r = (raw ?? {}) as { names?: unknown; picky?: unknown; categories?: unknown; kind?: unknown };
+ *  może dać inne trafienia — klucz obejmuje każde pole kontekstu). Bez kontekstu klucz jest pusty; zapis tekstu
+ *  bez par z wartością tekstową nie zmienia ani kontekstu, ani klucza (jak w 0.5.0). Eksport dla testów. */
+export function paragraphContext(raw: unknown): { context: ParagraphContext; key: string } {
+  const r = (raw ?? {}) as { names?: unknown; picky?: unknown; categories?: unknown; kind?: unknown; notation?: unknown };
   const context: ParagraphContext = {};
   const key: string[] = [];
   const names = stringList(r.names);
@@ -327,6 +340,11 @@ function paragraphContext(raw: unknown): { context: ParagraphContext; key: strin
   if (typeof r.picky === 'boolean') { context.picky = r.picky; key.push('p' + (r.picky ? 1 : 0)); }
   if (Array.isArray(r.categories)) { context.categories = stringList(r.categories); key.push('c' + context.categories.join('\u0001')); }
   if (typeof r.kind === 'string') { context.kind = r.kind; key.push('k' + r.kind); }
+  const notation = notationPairs(r.notation);
+  if (notation.length > 0) {
+    context.notation = Object.fromEntries(notation);
+    key.push('z' + notation.map(([k, v]) => `${k}=${v}`).join('\u0001'));
+  }
   return { context, key: key.length ? key.join('\u0002') + '\u0000' : '' };
 }
 

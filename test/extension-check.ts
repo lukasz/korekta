@@ -108,6 +108,46 @@ const ids = (e: typeof lt, p: string) => e.checkParagraphShown(p).map((h) => h.i
   const k2 = (view as ParagraphView | null)?.context.kind;
   check(k1 === 'poezja-test' && k2 === undefined, `rodzaj tekstu w ParagraphView.context: ${k1}, bez kontekstu ${k2}`);
 }
+// zapis tekstu (od 0.6.0): mapa dochodzi do rozszerzenia bez zmian; silnik jej nie interpretuje
+{
+  const p = 'Wczoraj padało – i to jak — powiedział.';
+  const zapis = { dash: '–', preset: 'Zestaw testowy' };
+  const hs = ext.checkParagraphShown(p, { notation: zapis }).map((h) => `${h.id}@${h.from}`).join(' ');
+  const n1 = (view as ParagraphView | null)?.context.notation;
+  const plain = ext.checkParagraphShown(p).map((h) => `${h.id}@${h.from}`).join(' ');
+  const n2 = (view as ParagraphView | null)?.context.notation;
+  check(JSON.stringify(n1) === JSON.stringify(zapis) && n2 === undefined && hs === plain,
+    `zapis tekstu w ParagraphView.context: ${JSON.stringify(n1)}, bez kontekstu ${n2}; trafienia silnika te same (${plain || 'nic'})`);
+}
+// kontekst z komunikatu `check` i klucz pamięci wyników wątku (src/worker.ts). Wątek przy wczytaniu przypisuje
+// `self.onmessage`, więc w Node dostaje podstawiony `self` (jak w test/dist-check.ts).
+{
+  (globalThis as any).self = { postMessage() {}, onmessage: null };
+  const { paragraphContext } = await import('../src/worker.ts');
+  delete (globalThis as any).self;
+  const key = (raw: unknown) => paragraphContext(raw).key;
+  // klucz dla pełnego kontekstu bez zapisu, przepisany z src/worker.ts wydania 0.5.0
+  const full = { names: ['Ksyla', 'Borowit', 'Ksyla'], picky: true, categories: ['TYPOS', 'SPELLING'], kind: 'prose' };
+  const key050 = 'nBorowit\u0001Ksyla\u0002p1\u0002cSPELLING\u0001TYPOS\u0002kprose\u0000';
+  check(key(undefined) === '' && key({}) === '' && key(full) === key050, 'klucz pamięci bez zapisu tekstu taki jak w 0.5.0');
+  // pole bez par z wartością tekstową: kontekst i klucz jak bez pola
+  const empty: unknown[] = [{}, { dash: 1, preset: null, x: true, y: { a: 'b' }, z: ['–'] }, ['–', '—'], null, '–', 7];
+  const same = empty.every((n) => {
+    const a = paragraphContext({ notation: n }), b = paragraphContext({ ...full, notation: n });
+    return a.key === '' && !('notation' in a.context) && b.key === key050 && !('notation' in b.context);
+  });
+  check(same, 'zapis pusty, bez wartości tekstowych, tablica, null albo napis — kontekst i klucz jak bez pola');
+  // tylko pary z wartością tekstową; kolejność kluczy nie zmienia klucza; zapis dochodzi na koniec klucza
+  const a = paragraphContext({ notation: { preset: 'Książkowy', dash: '–', n: 5 } });
+  const b = paragraphContext({ notation: { dash: '–', preset: 'Książkowy' } });
+  check(JSON.stringify(a.context.notation) === '{"dash":"–","preset":"Książkowy"}' && a.key === b.key
+    && a.key === 'zdash=–\u0001preset=Książkowy\u0000' && key({ ...full, notation: { dash: '–' } }) === key050.slice(0, -1) + '\u0002zdash=–\u0000',
+    `zapis tekstu w kontekście: ${JSON.stringify(a.context.notation)}; klucz niezależny od kolejności, zapis na końcu klucza`);
+  // ten sam akapit z dwiema różnymi mapami — dwa osobne wpisy pamięci
+  const maps = [{ dash: '–' }, { dash: '—' }, { dash: '–', preset: 'Książkowy' }, { dash: '–', preset: 'Klasyczny' }, { preset: '–' }];
+  const keys = new Set(maps.map((n) => key({ notation: n })));
+  check(keys.size === maps.length && !keys.has(''), `różne mapy zapisu — różne klucze pamięci (${keys.size} z ${maps.length})`);
+}
 // dwa rozszerzenia: wynik jednego jest wejściem następnego
 {
   const mark = (m: string): ExtensionFactory => () => ({

@@ -230,6 +230,17 @@ const plainIds = await idsOf(55), pickyIds = await idsOf(56, { picky: true }), a
 const typosIds = await idsOf(58, { picky: true, categories: ['TYPOS'] });
 check(!plainIds.includes('CUDZYSLOW_DRUKARSKI') && pickyIds.includes('CUDZYSLOW_DRUKARSKI') && JSON.stringify(againIds) === JSON.stringify(plainIds) && typosIds.length === 0,
   `picky i kategorie w wątku: ${pickyIds.join(' ')}; bez ${plainIds.join(' ') || 'nic'}; potem znowu ${againIds.join(' ') || 'nic'}; tylko TYPOS ${typosIds.join(' ') || 'nic'}`);
+// od 0.6.0: zapis tekstu (`context.notation`) dochodzi do rozszerzenia; dwie różne mapy to dwa wpisy pamięci wątku
+// (gdyby klucz był wspólny, druga mapa dostałaby wynik pierwszej), a mapa bez wartości tekstowych działa jak brak pola
+const spellingWith = async (id: number, notation?: unknown) => {
+  send({ type: 'check', id, paragraphs: [ctxText], ...(notation !== undefined ? { context: { notation } } : {}) });
+  return spellingOf(ctxText, (await next()).results[0]).join(' ');
+};
+const zOff = await spellingWith(60, { pisownia: 'bez', dash: '–' }), zOn = await spellingWith(61, { pisownia: 'z', dash: '–' });
+const zOffAgain = await spellingWith(62, { dash: '–', pisownia: 'bez' }), zNone = await spellingWith(63, { pisownia: 1 }), zPlain = await spellingWith(64);
+check(zOff === '' && zOn === 'Ksyla' && zOffAgain === '' && zNone === 'Ksyla' && zPlain === 'Ksyla',
+  `zapis tekstu w wątku: pisownia=bez „${zOff}”, pisownia=z „${zOn}”, znowu bez (inna kolejność kluczy) „${zOffAgain}”, ` +
+  `bez wartości tekstowych „${zNone}”, bez kontekstu „${zPlain}”`);
 send({ type: 'init', base: BASE, extensions: [{ url: extUrl('brak.js') }, { url: extUrl('zle.js') }] });
 const startMsgs: any[] = [];
 for (let m = await next(); ; m = await next()) { startMsgs.push(m); if (m.type === 'ready' || m.type === 'failed') break; }

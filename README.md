@@ -45,12 +45,14 @@ npm test
   wobec `lt.check` ograniczonego do reguł obsługiwanych przez silnik (`oracle/shown.sh`).
 - `test/odstepstwa-check.ts` — celowe odstępstwo od LanguageToola (opcja silnika, w testach zgodności wyłączona):
   “…” i „…" (prosty znak zamykający) jako pary cudzysłowów (`extraQuotePairs`).
-- `test/extension-check.ts` — punkt rozszerzeń (`src/extension.ts`): każde wpięcie na rozszerzeniu testowym.
+- `test/extension-check.ts` — punkt rozszerzeń (`src/extension.ts`): każde wpięcie na rozszerzeniu testowym,
+  kontekst sprawdzenia w `ParagraphView.context` i klucz pamięci wyników wątku.
 - `test/userdict-check.ts` — słownik projektu: formy, które wnosi wpis (nazwa równa rzeczownikowi, nazwa
   w dopełniaczu liczby mnogiej, rodzaj nazwy), i ich skutek w sprawdzaniu akapitu.
 - `test/dist-check.ts` — zbudowane wydanie przez protokół wątku: wczytanie z manifestu, sprawdzenie, podpowiedzi,
   słownik projektu (także słowa znane słownikowi w innym znaczeniu i rodzaj nazwy), odmiana wpisu (`inflect`), rozszerzenia z `init`
-  (pliki testowe `test/rozszerzenia/`; nieudane są pomijane), licencje w wydaniu.
+  (pliki testowe `test/rozszerzenia/`; nieudane są pomijane), kontekst sprawdzenia w rozszerzeniu i w pamięci wyników
+  wątku, licencje w wydaniu.
 
 Teksty testowe: 61 zdań testowych, proza napisana do testów, tekst wywołujący reguły Javy (`java.txt`: przypadki
 graniczne, nakładania z pisownią i regułami XML, twarde spacje) i przykłady z reguł LanguageToola. Testy biorą też
@@ -83,6 +85,11 @@ w miejsce dostarczonego.
 
 ## Zmiany
 
+- **0.6.0** — zapis tekstu w kontekście sprawdzenia (`ParagraphContext.notation`, w wątku `check` z
+  `context.notation`): płaska mapa tekst → tekst, którą aplikacja opisuje wybrany zapis, np. `{ dash: '–' }` — rodzaj
+  myślnika. Silnik jej nie interpretuje; czytają ją rozszerzenia (`ParagraphView.context.notation`). Wątek bierze
+  z pola tylko pary z wartością tekstową; pamięć wyników rozróżnia każdą parę. Bez pola albo bez takich par wynik
+  i pamięć jak w 0.5.0.
 - **0.5.0** — słownik projektu, rodzaj nazwy. Wpis słownika w wątku (`userWords`, `tryWord`, `inflect`) może podać,
   czego nazwą jest słowo: `entity: 'person' | 'group' | 'thing' | 'place' | 'other'` (osoba, grupa ludzi, rzecz
   odmieniana jak imię, miejsce, inne). Formy osobowe z 0.4.1 dostają tylko osoby i grupy: nazwa miejsca albo rzeczy

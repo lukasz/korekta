@@ -126,6 +126,11 @@ export interface ParagraphContext {
    * czytają ją rozszerzenia (`ParagraphView.context.kind`).
    */
   kind?: string;
+  /**
+   * Zapis tekstu wybrany w aplikacji (od 0.6.0), np. rodzaj myślnika: pary klucz → wartość. Silnik ich nie
+   * interpretuje; czytają je rozszerzenia (`ParagraphView.context.notation`).
+   */
+  notation?: Readonly<Record<string, string>>;
 }
 
 export class Engine {
