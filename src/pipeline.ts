@@ -131,6 +131,11 @@ export interface ParagraphContext {
    * interpretuje; czytają je rozszerzenia (`ParagraphView.context.notation`).
    */
   notation?: Readonly<Record<string, string>>;
+  /**
+   * Tryb rygorystyczny wybrany w aplikacji (od 0.6.1): rozszerzenie może wtedy pokazać uwagi, które zwykle ukrywa
+   * (częściej fałszywe). Silnik go nie interpretuje; czyta go rozszerzenie (`ParagraphView.context.rigorous`).
+   */
+  rigorous?: boolean;
 }
 
 export class Engine {
@@ -378,8 +383,10 @@ export class Engine {
         shortMessage: h.shortMessage, suggestions: h.suggestions });
     // LT (TextCheckCallable): najpierw trafienia reguł tekstu, potem zdanie po zdaniu reguły w kolejności z
     // getRelevantRules — reguły Javy (przecinki, powtórzenia, pisownia), na końcu reguły XML
-    const textLevel = r.java.filter((h) => h.textLevel && allowed(h.category)).map(javaShown);
-    for (const h of r.java) if (!h.textLevel && allowed(h.category)) bySentence[h.sentence].push(javaShown(h));
+    // od 0.6.1: trafienia reguł Javy przez `keepJava` rozszerzeń (bez haka — jak w 0.6.0)
+    const keepJava = (h: JavaHit) => allowed(h.category) && ext.every((x) => x.keepJava?.(h, view) ?? true);
+    const textLevel = r.java.filter((h) => h.textLevel && keepJava(h)).map(javaShown);
+    for (const h of r.java) if (!h.textLevel && keepJava(h)) bySentence[h.sentence].push(javaShown(h));
     for (const h of allowed(SPELLING_CATEGORY) ? r.spelling : []) {
       if (!ext.every((x) => x.keepSpelling?.(h, view) ?? true)) continue;
       const hit: ShownHit = { kind: 'spelling', id: h.id, sub: '', from: h.from, to: h.to, category: SPELLING_CATEGORY,

@@ -14,13 +14,16 @@
  *                                                    albo  { type: 'failed', stage: 'load' | 'build', message }
  *   → { type: 'check', id, paragraphs: string[], context? }   context: { names?: string[], picky?: boolean,
  *                                                    categories?: string[], kind?: string,
- *                                                    notation?: Record<string, string> } (ParagraphContext): names —
+ *                                                    notation?: Record<string, string>, rigorous?: boolean }
+ *                                                    (ParagraphContext): names —
  *                                                    słowa z wielkiej litery powtarzane w całym dokumencie (dla
  *                                                    rozszerzeń); od 0.4.0 picky — reguły „picky” w tym sprawdzeniu,
  *                                                    categories — tylko trafienia tych kategorii, kind — rodzaj tekstu
  *                                                    dla rozszerzeń; od 0.6.0 notation — zapis tekstu dla rozszerzeń,
  *                                                    np. { dash: '–' } (tylko pary z wartością tekstową; bez takich
- *                                                    par jak bez pola); dotyczy wszystkich akapitów tego wywołania
+ *                                                    par jak bez pola); od 0.6.1 rigorous: true — tryb rygorystyczny
+ *                                                    dla rozszerzeń (inna wartość jak bez pola); dotyczy wszystkich
+ *                                                    akapitów tego wywołania
  *   ← { type: 'checked', id, results: ShownHit[][] }    (pozycje liczone w akapicie; kolejność jak `paragraphs`)
  *   → { type: 'suggest', id, word, sentenceStart }
  *   ← { type: 'suggested', id, suggestions: string[] }
@@ -332,7 +335,7 @@ function notationPairs(raw: unknown): Array<[string, string]> {
  *  może dać inne trafienia — klucz obejmuje każde pole kontekstu). Bez kontekstu klucz jest pusty; zapis tekstu
  *  bez par z wartością tekstową nie zmienia ani kontekstu, ani klucza (jak w 0.5.0). Eksport dla testów. */
 export function paragraphContext(raw: unknown): { context: ParagraphContext; key: string } {
-  const r = (raw ?? {}) as { names?: unknown; picky?: unknown; categories?: unknown; kind?: unknown; notation?: unknown };
+  const r = (raw ?? {}) as { names?: unknown; picky?: unknown; categories?: unknown; kind?: unknown; notation?: unknown; rigorous?: unknown };
   const context: ParagraphContext = {};
   const key: string[] = [];
   const names = stringList(r.names);
@@ -345,6 +348,8 @@ export function paragraphContext(raw: unknown): { context: ParagraphContext; key
     context.notation = Object.fromEntries(notation);
     key.push('z' + notation.map(([k, v]) => `${k}=${v}`).join('\u0001'));
   }
+  // od 0.6.1: tryb rygorystyczny; tylko wartość logiczna, `false` jak bez pola (ten sam klucz co w 0.6.0)
+  if (r.rigorous === true) { context.rigorous = true; key.push('r1'); }
   return { context, key: key.length ? key.join('\u0002') + '\u0000' : '' };
 }
 

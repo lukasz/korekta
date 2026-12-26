@@ -147,6 +147,47 @@ const ids = (e: typeof lt, p: string) => e.checkParagraphShown(p).map((h) => h.i
   const maps = [{ dash: '–' }, { dash: '—' }, { dash: '–', preset: 'Książkowy' }, { dash: '–', preset: 'Klasyczny' }, { preset: '–' }];
   const keys = new Set(maps.map((n) => key({ notation: n })));
   check(keys.size === maps.length && !keys.has(''), `różne mapy zapisu — różne klucze pamięci (${keys.size} z ${maps.length})`);
+  // od 0.6.1: tryb rygorystyczny — tylko `true`; inne wartości jak bez pola (klucz z 0.6.0); `true` na końcu klucza
+  const rig = paragraphContext({ ...full, notation: { dash: '–' }, rigorous: true });
+  const off = [false, 'true', 1, null, {}].every((v) => { const c = paragraphContext({ ...full, rigorous: v }); return c.key === key050 && !('rigorous' in c.context); });
+  check(rig.context.rigorous === true && rig.key === key050.slice(0, -1) + '\u0002zdash=–\u0002r1\u0000' && off && key({ rigorous: true }) === 'r1\u0000',
+    `tryb rygorystyczny w kontekście wątku: ${JSON.stringify(rig.key)}; false, napis, liczba, null i obiekt jak bez pola`);
+}
+// od 0.6.1: odsiew trafień reguł Javy (`keepJava`) — trafienia zdaniowe i trafienia całego tekstu; widok trafienia
+// i akapitu taki jak przy regułach XML; `keepGrammar` dalej ich nie dostaje
+{
+  const seen: string[] = [];
+  let javaView: ParagraphView | null = null;
+  const onlyJava: ExtensionFactory = () => ({
+    keepJava: (hit, p) => { seen.push(`${hit.id}@${hit.from}-${hit.to}${hit.textLevel ? ':t' : ''}`); javaView = p; return hit.id !== 'UPPERCASE_SENTENCE_START' && hit.id !== 'PL_UNPAIRED_BRACKETS'; },
+    keepGrammar: (hit) => { if (hit.id === 'UPPERCASE_SENTENCE_START' || hit.id === 'PL_UNPAIRED_BRACKETS') seen.push('keepGrammar:' + hit.id); return true; },
+  });
+  const j = nodeEngine(false, true, [onlyJava]);
+  const p = 'Wczoraj padało , padało. dziś też (i jutro.';
+  const before = ids(lt, p), after = ids(j, p);
+  check(before.includes('UPPERCASE_SENTENCE_START') && before.includes('PL_UNPAIRED_BRACKETS')
+    && !after.includes('UPPERCASE_SENTENCE_START') && !after.includes('PL_UNPAIRED_BRACKETS')
+    && before.includes('COMMA_PARENTHESIS_WHITESPACE') && after.includes('COMMA_PARENTHESIS_WHITESPACE')
+    && seen.some((s) => s.startsWith('COMMA_PARENTHESIS_WHITESPACE@') && !s.endsWith(':t'))
+    && seen.some((s) => s.startsWith('UPPERCASE_SENTENCE_START@25-') && s.endsWith(':t')) && seen.some((s) => s.startsWith('PL_UNPAIRED_BRACKETS@') && s.endsWith(':t'))
+    && !seen.some((s) => s.startsWith('keepGrammar:')) && (javaView as ParagraphView | null)?.text === p,
+    `keepJava: ${p} → ${after || 'nic'}; bez rozszerzenia ${before}; hak widział ${seen.join(' ')}`);
+  // bez haka (rozszerzenie bez `keepJava`) trafienia reguł Javy jak w 0.6.0
+  const none = nodeEngine(false, true, [() => ({ keepGrammar: () => true })]);
+  check(ids(none, p) === before, `rozszerzenie bez keepJava: ${ids(none, p)} (jak bez rozszerzenia)`);
+  // kategoria wyłączona w kontekście: hak nie dostaje trafienia
+  seen.length = 0;
+  j.checkParagraphShown(p, { categories: ['TYPOS'] });
+  check(seen.length === 0, `keepJava po filtrze kategorii: ${seen.join(' ') || 'nic'}`);
+}
+// od 0.6.1: tryb rygorystyczny dochodzi do rozszerzenia bez zmian; silnik go nie interpretuje
+{
+  const p = 'Wczoraj padało – i to jak — powiedział.';
+  const hs = ext.checkParagraphShown(p, { rigorous: true }).map((h) => `${h.id}@${h.from}`).join(' ');
+  const r1 = (view as ParagraphView | null)?.context.rigorous;
+  const plain = ext.checkParagraphShown(p).map((h) => `${h.id}@${h.from}`).join(' ');
+  const r2 = (view as ParagraphView | null)?.context.rigorous;
+  check(r1 === true && r2 === undefined && hs === plain, `tryb rygorystyczny w ParagraphView.context: ${r1}, bez kontekstu ${r2}; trafienia te same`);
 }
 // dwa rozszerzenia: wynik jednego jest wejściem następnego
 {

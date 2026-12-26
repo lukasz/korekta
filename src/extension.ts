@@ -43,6 +43,16 @@ export interface RuleHitView {
   readonly to: number;
 }
 
+/** Trafienie reguły Javy (od 0.6.1): nawiasy i cudzysłowy bez pary, wielka litera na początku zdania i inne poza pisownią. */
+export interface JavaHitView {
+  readonly id: string;
+  readonly from: number;
+  readonly to: number;
+  readonly suggestions: readonly string[];
+  /** Reguła tekstu (np. PL_UNPAIRED_BRACKETS): pozycje dalej liczone od początku akapitu. */
+  readonly textLevel: boolean;
+}
+
 /**
  * Rozszerzenie silnika. Każde pole jest opcjonalne; przy kilku rozszerzeniach silnik woła je w kolejności
  * `EngineData.extensions` (odsiew: trafienie zostaje, gdy zostawiają je wszystkie; podpowiedzi: wynik jednego
@@ -53,6 +63,11 @@ export interface EngineExtension {
   keepSpelling?(hit: SpellingHit, p: ParagraphView): boolean;
   /** Odsiew trafienia reguły (LT) przed odsiewem nakładania: false — bez podkreślenia. */
   keepGrammar?(hit: Hit | DetailedHit, p: ParagraphView): boolean;
+  /**
+   * Odsiew trafienia reguły Javy (od 0.6.1) przed odsiewem nakładania: false — bez podkreślenia. Reguły Javy nie
+   * przechodzą przez `keepGrammar` (tak było do 0.6.0 i tak zostaje, żeby starsze rozszerzenia działały jak dotąd).
+   */
+  keepJava?(hit: JavaHitView, p: ParagraphView): boolean;
   /** Podpowiedzi trafienia reguły (`sugg`: od reguły albo od poprzedniego rozszerzenia). */
   grammarSuggestions?(hit: RuleHitView, sugg: string[], p: ParagraphView): string[];
   /**

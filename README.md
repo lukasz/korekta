@@ -85,6 +85,10 @@ w miejsce dostarczonego.
 
 ## Zmiany
 
+- **0.6.1** — dwa wpięcia dla rozszerzeń, bez zmiany wyników bez nich. Odsiew trafień reguł Javy (`keepJava`: nawiasy
+  i cudzysłowy bez pary, wielka litera na początku zdania i inne poza pisownią) — dotąd omijały odsiew rozszerzeń.
+  Tryb rygorystyczny w kontekście sprawdzenia (`ParagraphContext.rigorous`, w wątku `check` z `context.rigorous: true`):
+  silnik go nie interpretuje, rozszerzenie może wtedy pokazać uwagi, które zwykle ukrywa; pamięć wyników go rozróżnia.
 - **0.6.0** — zapis tekstu w kontekście sprawdzenia (`ParagraphContext.notation`, w wątku `check` z
   `context.notation`): płaska mapa tekst → tekst, którą aplikacja opisuje wybrany zapis, np. `{ dash: '–' }` — rodzaj
   myślnika. Silnik jej nie interpretuje; czytają ją rozszerzenia (`ParagraphView.context.notation`). Wątek bierze
