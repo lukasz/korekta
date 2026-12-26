@@ -192,7 +192,7 @@ export class Engine {
     this.spellSuggester = d.spell && this.speller ? new SpellSuggester(new Suggester(d.spell.dict, d.spell.info), this.speller) : null;
     const synthDict = this.synthDictionary;
     const host: ExtensionHost = {
-      tagger: this.tagger, speller: this.speller, extraQuotePairs: this.extraQuotePairs,
+      tagger: this.tagger, speller: this.speller, extraQuotePairs: this.extraQuotePairs, keepsShown: true,
       synthesize: synthDict === null ? null : (lemma, pos, re) => {
         this.extSynth ??= new PolishSynthesizer(synthDict, this.synthTags);
         return this.extSynth.synthesizeRegexp({ lemma, pos }, re, true) ?? [];
@@ -414,7 +414,9 @@ export class Engine {
         if (!spellFirst.has(h)) spellFirst.set(h, this.suggestSpelling(h.word ?? '', h.sentenceStart ?? false)[0]);
         return spellFirst.get(h);
       },
-    }, textLevel.map(withPicky)).map(({ picky: _picky, ...h }) => h);
+    }, textLevel.map(withPicky)).map(({ picky: _picky, ...h }) => h)
+      // od 0.6.2: odsiew rozszerzeń po odsiewie nakładania (`keepShown`; bez haka — jak w 0.6.1)
+      .filter((h) => ext.every((x) => x.keepShown?.(h, view) ?? true));
     return this.freeSlotHits(shown, view, allowed);
   }
 

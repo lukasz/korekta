@@ -189,6 +189,34 @@ const ids = (e: typeof lt, p: string) => e.checkParagraphShown(p).map((h) => h.i
   const r2 = (view as ParagraphView | null)?.context.rigorous;
   check(r1 === true && r2 === undefined && hs === plain, `tryb rygorystyczny w ParagraphView.context: ${r1}, bez kontekstu ${r2}; trafienia te same`);
 }
+// od 0.6.2: odsiew po odsiewie nakładania (`keepShown`) — zdjęte trafienie dalej zasłania to, co zasłaniało;
+// zdjęte w `keepGrammar` odsłania trafienie pod sobą; wolne miejsce dostają `hitsInFreeSlots`
+{
+  const p = 'Czekamy na rozmowy o płacach - poinformowali związkowcy.';
+  const cover = own('TEST_ZASLONA', 11, 44, 'zasłona');
+  const seen: string[] = [];
+  let shownHost: ExtensionHost | null = null;
+  const shadow: ExtensionFactory = (h) => {
+    shownHost = h;
+    return {
+      hitsBeforeOverlap: () => [cover],
+      keepShown: (hit) => { seen.push(hit.id); return hit.id !== 'TEST_ZASLONA'; },
+    };
+  };
+  const early: ExtensionFactory = () => ({ hitsBeforeOverlap: () => [], keepGrammar: () => true });
+  const free: ExtensionFactory = () => ({
+    hitsBeforeOverlap: () => [cover],
+    keepShown: (hit) => hit.id !== 'TEST_ZASLONA',
+    hitsInFreeSlots: () => [own('TEST_WOLNE', 19, 28, 'wolne')],
+  });
+  const base = ids(lt, p), shadowed = ids(nodeEngine(false, true, [shadow]), p);
+  const covered = ids(nodeEngine(false, true, [() => ({ hitsBeforeOverlap: () => [cover] })]), p);
+  check(base.includes('DYWIZ') && covered === 'TEST_ZASLONA' && shadowed === '' && seen.join(' ') === 'TEST_ZASLONA'
+    && (shownHost as ExtensionHost | null)?.keepsShown === true,
+    `keepShown: ${p} → ${shadowed || 'nic'} (z zasłoną ${covered}, bez niej ${base}); hak widział ${seen.join(' ')}`);
+  check(ids(nodeEngine(false, true, [early]), p) === base, `rozszerzenie bez keepShown: jak bez rozszerzenia (${base})`);
+  check(ids(nodeEngine(false, true, [free]), p) === 'TEST_WOLNE', `keepShown zwalnia miejsce dla hitsInFreeSlots`);
+}
 // dwa rozszerzenia: wynik jednego jest wejściem następnego
 {
   const mark = (m: string): ExtensionFactory => () => ({

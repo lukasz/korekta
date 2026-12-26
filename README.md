@@ -85,6 +85,9 @@ w miejsce dostarczonego.
 
 ## Zmiany
 
+- **0.6.2** — odsiew po odsiewie nakładania (`keepShown`), bez zmiany wyników bez niego. Trafienie, które rozszerzenie
+  w nim zdejmie, dalej zasłania to, co zasłaniało; zdjęte wcześniej (`keepGrammar`, `keepJava`) odsłania trafienie
+  pod sobą. `ExtensionHost.keepsShown` mówi rozszerzeniu, że silnik ten hak woła.
 - **0.6.1** — dwa wpięcia dla rozszerzeń, bez zmiany wyników bez nich. Odsiew trafień reguł Javy (`keepJava`: nawiasy
   i cudzysłowy bez pary, wielka litera na początku zdania i inne poza pisownią) — dotąd omijały odsiew rozszerzeń.
   Tryb rygorystyczny w kontekście sprawdzenia (`ParagraphContext.rigorous`, w wątku `check` z `context.rigorous: true`):

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Punkt rozszerzeń silnika: własne reguły i podpowiedzi spoza LanguageToola, podawane z zewnątrz
 // (`EngineData.extensions`). Bez rozszerzeń silnik zachowuje się jak LT — to sprawdzają testy zgodności.
-// Rozszerzenie dostaje od silnika tager, pisownię i syntezę (`ExtensionHost`) i wpina się w pięciu miejscach
+// Rozszerzenie dostaje od silnika tager, pisownię i syntezę (`ExtensionHost`) i wpina się w kilku miejscach
 // sprawdzania akapitu; przykład każdego wpięcia: test/extension-check.ts.
 
 import type { DetailedHit, Hit } from './checker.ts';
@@ -20,6 +20,8 @@ export interface ExtensionHost {
   readonly synthesize: ((lemma: string, pos: string, tagRegex: string) => string[]) | null;
   /** Czy “…” i „…" są parami cudzysłowów (`EngineData.extraQuotePairs`). */
   readonly extraQuotePairs: boolean;
+  /** Silnik woła `keepShown` rozszerzeń (od 0.6.2); w starszym silniku pola nie ma. */
+  readonly keepsShown?: true;
 }
 
 /** Akapit w trakcie `checkParagraphShown`; pozycje liczone od początku akapitu. */
@@ -81,6 +83,13 @@ export interface EngineExtension {
   hitsBeforeOverlap?(p: ParagraphView): ShownHit[];
   /** Własne trafienia po odsiewie nakładania: silnik zostawia tylko te w miejscach bez innego podkreślenia. */
   hitsInFreeSlots?(p: ParagraphView): ShownHit[];
+  /**
+   * Odsiew po odsiewie nakładania (od 0.6.2): false — bez podkreślenia. W odsiewie nakładania trafienie brało udział,
+   * więc to, co zasłoniło, zostaje zasłonięte (`keepGrammar` i `keepJava` zdejmują trafienie przed nim, a wtedy
+   * wychodzi to, co zasłaniało). Jego miejsce jest wolne dla `hitsInFreeSlots`. Woła się je dla wszystkich trafień
+   * akapitu, także rozszerzeń z `hitsBeforeOverlap`; nie dla trafień z `hitsInFreeSlots`.
+   */
+  keepShown?(hit: ShownHit, p: ParagraphView): boolean;
 }
 
 /** Rozszerzenie tworzone przy budowie silnika (`EngineData.extensions`). */
